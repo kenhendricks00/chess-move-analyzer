@@ -1,7 +1,49 @@
+function isChessTab(url) {
+  return /^https?:\/\/(www\.)?chess\.com\//i.test(url || "");
+}
+
+function isMissingReceiverError(error) {
+  const message = error?.message || String(error || "");
+  return (
+    message.includes("Receiving end does not exist") ||
+    message.includes("Could not establish connection")
+  );
+}
+
+async function ensureContentScriptInjected(tab) {
+  if (!tab?.id || !isChessTab(tab.url) || !extensionAPI.raw?.scripting) {
+    return false;
+  }
+
+  await extensionAPI.raw.scripting.executeScript({
+    target: { tabId: tab.id },
+    files: ["js/extension-api.js", "js/content.js"],
+  });
+
+  return true;
+}
+
+async function sendMessageToTab(tab, message) {
+  try {
+    return await extensionAPI.tabs.sendMessage(tab.id, message);
+  } catch (error) {
+    if (!isMissingReceiverError(error)) {
+      throw error;
+    }
+
+    const injected = await ensureContentScriptInjected(tab);
+    if (!injected) {
+      throw error;
+    }
+
+    return extensionAPI.tabs.sendMessage(tab.id, message);
+  }
+}
+
 document.addEventListener("DOMContentLoaded", async () => {
   try {
     // Load preferences
-    const result = await browser.storage.local.get([
+    const result = await extensionAPI.storage.local.get([
       "playerColor",
       "autoAnalyzeEnabled",
     ]);
@@ -40,17 +82,17 @@ document.addEventListener("DOMContentLoaded", async () => {
         option.classList.toggle("selected", option.dataset.color === newColor);
       });
 
-      await browser.storage.local.set({ playerColor: newColor });
+      await extensionAPI.storage.local.set({ playerColor: newColor });
       console.log("Color preference saved:", newColor);
 
       // If auto-analyze is enabled, restart with new color
-      const state = await browser.storage.local.get("autoAnalyzeEnabled");
+      const state = await extensionAPI.storage.local.get("autoAnalyzeEnabled");
       if (state.autoAnalyzeEnabled) {
-        const tabs = await browser.tabs.query({
+        const tabs = await extensionAPI.tabs.query({
           active: true,
           currentWindow: true,
         });
-        await browser.tabs.sendMessage(tabs[0].id, {
+        await sendMessageToTab(tabs[0], {
           action: "colorChanged",
           color: newColor,
         });
@@ -63,16 +105,16 @@ document.addEventListener("DOMContentLoaded", async () => {
 
 document.getElementById("analyze").addEventListener("click", async () => {
   try {
-    const tabs = await browser.tabs.query({
+    const tabs = await extensionAPI.tabs.query({
       active: true,
       currentWindow: true,
     });
     const activeTab = tabs[0];
 
     // Toggle auto-analyze state
-    const result = await browser.storage.local.get("autoAnalyzeEnabled");
+    const result = await extensionAPI.storage.local.get("autoAnalyzeEnabled");
     const newState = !result.autoAnalyzeEnabled;
-    await browser.storage.local.set({ autoAnalyzeEnabled: newState });
+    await extensionAPI.storage.local.set({ autoAnalyzeEnabled: newState });
 
     // Update button appearance
     const button = document.getElementById("analyze");
@@ -80,7 +122,7 @@ document.getElementById("analyze").addEventListener("click", async () => {
     button.textContent = newState ? "Auto Analyze: ON" : "Auto Analyze: OFF";
 
     // Notify content script
-    await browser.tabs.sendMessage(activeTab.id, {
+    await sendMessageToTab(activeTab, {
       action: "toggleAutoAnalyze",
       enabled: newState,
     });

@@ -32,9 +32,14 @@
 
 1. **Download**: Get the latest version from the [Releases Page](https://github.com/kenhendricks00/chess-move-analyzer/releases)
 2. **Browser Installation**:
-   - Chrome: Go to `chrome://extensions/`, enable Developer Mode, and drag the .crx file (COMING SOON!)
+   - Chrome: Go to `chrome://extensions/`, enable Developer Mode, click **Load unpacked**, and select `dist/build/chess-move-analyzer.chrome`
    - Firefox: Go to `about:addons` and install from file
 3. **Configuration**: Click the extension icon to access settings and customize analysis depth
+
+## Build Packages
+
+- Chrome: `bash tools/make-chrome.sh 1.0`
+- Firefox: `bash tools/make-firefox.sh 1.0`
 
 # 🎮 How to Use
 

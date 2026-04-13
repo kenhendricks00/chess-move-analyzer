@@ -1,0 +1,28 @@
+{
+    "manifest_version": 2,
+    "name": "Chess Move Analyzer",
+    "version": "1.0",
+    "description": "Analyze and solve your Chess.com games with real-time suggestions.",
+    "permissions": [
+      "activeTab",
+      "tabs",
+      "storage",
+      "*://www.chess.com/*"
+    ],
+    "background": {
+      "scripts": ["js/stockfish-analyzer.js", "js/background.js"],
+      "persistent": true
+    },
+    "browser_action": {
+      "default_popup": "pub/popup.html",
+      "default_icon": {
+        "48": "res/ext_icon_144.png"
+      }
+    },
+    "content_scripts": [
+      {
+        "matches": ["*://www.chess.com/*"],
+        "js": ["js/extension-api.js", "js/content.js"]
+      }
+    ]
+  }

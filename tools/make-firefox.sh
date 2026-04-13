@@ -1,16 +1,17 @@
 #!/usr/bin/env bash
 
-set -e
+set -euo pipefail
 
-# Define build destination
-DES=dist/build/chess-move-analyzer.firefox
-rm -rf $DES
-mkdir -p $DES
+VERSION="${1:-dev}"
+DESTINATION="dist/build/chess-move-analyzer.firefox"
 
-# Copy files specific to Firefox extension
-cp -R platform/firefox/* $DES/
+rm -rf "$DESTINATION"
+mkdir -p "$DESTINATION"
 
-# Create a versioned XPI package
-pushd dist/build
-zip -r chess-move-analyzer_"$1".firefox.xpi chess-move-analyzer.firefox
-popd
+cp -R src/. "$DESTINATION/"
+cp platform/firefox/manifest.json "$DESTINATION/manifest.json"
+
+(
+  cd dist/build
+  zip -rq "chess-move-analyzer_${VERSION}.firefox.xpi" "chess-move-analyzer.firefox"
+)

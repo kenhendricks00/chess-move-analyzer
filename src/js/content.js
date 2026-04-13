@@ -286,7 +286,7 @@ function analyzeBoardState(playerColor) {
 
   showLoading();
 
-  browser.runtime
+  extensionAPI.runtime
     .sendMessage({
       action: "analyzeBoard",
       fen: fen,
@@ -367,13 +367,13 @@ function setupMoveObserver(playerColor) {
 }
 
 // Add moveObserver setup to the toggleAutoAnalyze handler
-browser.runtime.onMessage.addListener((message, sender, sendResponse) => {
+extensionAPI.runtime.onMessage.addListener((message, sender, sendResponse) => {
   console.log("Content script received message:", message);
 
   if (message.action === "toggleAutoAnalyze") {
     isAutoAnalyzeEnabled = message.enabled;
     if (isAutoAnalyzeEnabled) {
-      browser.storage.local.get("playerColor").then((result) => {
+      extensionAPI.storage.local.get("playerColor").then((result) => {
         console.log("Starting analysis with color:", result.playerColor);
         setupMoveObserver(result.playerColor || "white"); // Add this line
         analyzeBoardState(result.playerColor || "white");
@@ -384,6 +384,14 @@ browser.runtime.onMessage.addListener((message, sender, sendResponse) => {
         moveObserver = null;
       }
       hideBestMove();
+    }
+    return true;
+  }
+
+  if (message.action === "colorChanged") {
+    if (isAutoAnalyzeEnabled) {
+      analyzeBoardState(message.color || "white");
+      setupMoveObserver(message.color || "white");
     }
     return true;
   }

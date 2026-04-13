@@ -10,7 +10,7 @@
       "*://www.chess.com/*"
     ],
     "background": {
-      "scripts": ["js/background.js"],
+      "scripts": ["js/stockfish-analyzer.js", "js/background.js"],
       "persistent": true
     },
     "browser_action": {
@@ -22,7 +22,7 @@
     "content_scripts": [
       {
         "matches": ["*://www.chess.com/*"],
-        "js": ["js/content.js"]
+        "js": ["js/extension-api.js", "js/content.js"]
       }
     ]
   }
