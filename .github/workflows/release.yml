@@ -4,10 +4,18 @@ on:
   push:
     tags:
       - 'v*.*.*'
-  workflow_dispatch:  # Allows manual triggering from GitHub UI
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Release version or tag name to publish
+        required: false
+      target:
+        description: Git ref to tag when manually creating a release
+        required: false
+        default: main
 
 permissions:
-  contents: write  # Required to write contents and create releases
+  contents: write
 
 jobs:
   build-and-release:
@@ -19,69 +27,58 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Set up Python
-        uses: actions/setup-python@v4
-        with:
-          python-version: '3.x'
-
-      - name: Install Dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y zip jq
-
-      # Step to get the version, or use a default if no tag exists (manual trigger)
-      - name: Get Version from Tag or Default
-        id: get_version
+      - name: Resolve Release Version
+        id: version
+        shell: bash
         run: |
           if [[ "${GITHUB_REF}" == refs/tags/* ]]; then
             VERSION=${GITHUB_REF#refs/tags/}
-            echo "VERSION=${VERSION}" >> $GITHUB_ENV
+            TARGET="${GITHUB_SHA}"
+          elif [[ -n "${{ github.event.inputs.version }}" ]]; then
+            VERSION="${{ github.event.inputs.version }}"
+            TARGET="${{ github.event.inputs.target }}"
           else
-            echo "No tag found, using default version"
-            echo "VERSION=dev-version" >> $GITHUB_ENV
+            VERSION="manual-${GITHUB_SHA::7}"
+            TARGET="${{ github.event.inputs.target }}"
           fi
+
+          echo "VERSION=${VERSION}" >> "$GITHUB_ENV"
+          echo "TARGET=${TARGET}" >> "$GITHUB_ENV"
 
       - name: Assemble Release Notes
-        id: release_notes
+        shell: bash
         run: |
-          VERSION=${{ env.VERSION }}
-          echo "## $VERSION" > release_notes.md
-          echo "" >> release_notes.md
-          if [[ "$VERSION" != "dev-version" ]]; then
-            awk "/^## \\[$VERSION\\]/, /^## \\[/" CHANGELOG.md >> release_notes.md || cat RELEASE.HEAD.md >> release_notes.md
-          else
-            echo "Manual run, no release notes extracted from CHANGELOG.md" >> release_notes.md
-            cat RELEASE.HEAD.md >> release_notes.md
-          fi
+          sed "s/%version%/${VERSION}/g" RELEASE.HEAD.md > release_notes.md
 
-      - name: Create GitHub Release
-        id: create_release
-        uses: actions/create-release@v1
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        with:
-          tag_name: ${{ env.VERSION }}
-          release_name: ${{ env.VERSION }}
-          body_path: release_notes.md
-          draft: false
-          prerelease: false
+      - name: Build Chrome Extension
+        shell: bash
+        run: bash tools/make-chrome.sh "${VERSION}"
 
       - name: Build Firefox Extension
-        run: |
-          mkdir -p dist/firefox
-          cp -r src/* dist/firefox/
-          cp platform/firefox/manifest.json dist/firefox/manifest.json
-          cd dist/firefox
-          zip -r ../chess-move-analyzer_${{ env.VERSION }}.firefox.zip ./*
-          cd ..
-          mv chess-move-analyzer_${{ env.VERSION }}.firefox.zip chess-move-analyzer_${{ env.VERSION }}.firefox.xpi
+        shell: bash
+        run: bash tools/make-firefox.sh "${VERSION}"
 
-      - name: Upload Firefox Extension
-        uses: actions/upload-release-asset@v1
+      - name: Create Git Tag For Manual Release
+        if: github.event_name == 'workflow_dispatch' && !startsWith(github.ref, 'refs/tags/')
+        shell: bash
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        with:
-          upload_url: ${{ steps.create_release.outputs.upload_url }}
-          asset_path: dist/chess-move-analyzer_${{ env.VERSION }}.firefox.xpi
-          asset_name: chess-move-analyzer_${{ env.VERSION }}.firefox.xpi
-          asset_content_type: application/x-xpinstall
+        run: |
+          if git rev-parse "${VERSION}" >/dev/null 2>&1; then
+            echo "Tag ${VERSION} already exists."
+            exit 0
+          fi
+
+          git tag "${VERSION}" "${TARGET}"
+          git push origin "refs/tags/${VERSION}"
+
+      - name: Publish GitHub Release
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create "${VERSION}" \
+            "dist/build/chess-move-analyzer_${VERSION}.chrome.zip" \
+            "dist/build/chess-move-analyzer_${VERSION}.firefox.xpi" \
+            --title "${VERSION}" \
+            --notes-file release_notes.md
