@@ -23,6 +23,32 @@
           </div>
         </div>
       </div>
+      <div class="settings-section">
+        <label for="engineMode">Engine</label>
+        <select id="engineMode">
+          <option value="full">Full NNUE</option>
+          <option value="lite">Lite</option>
+        </select>
+      </div>
+      <div class="settings-section">
+        <label for="strengthPreset">Strength</label>
+        <select id="strengthPreset">
+          <option value="fast">Fast - 0.5s</option>
+          <option value="balanced">Balanced - 1.5s</option>
+          <option value="strong">Strong - depth 20</option>
+          <option value="max">Max - depth 24</option>
+          <option value="ultimate">Ultimate - depth 28</option>
+        </select>
+      </div>
+      <div class="settings-section">
+        <label for="multiPv">Candidate lines</label>
+        <select id="multiPv">
+          <option value="1">1 line</option>
+          <option value="2">2 lines</option>
+          <option value="3">3 lines</option>
+          <option value="5">5 lines</option>
+        </select>
+      </div>
       <button id="analyze">Auto Analyze: OFF</button>
     </div>
     <script src="../js/extension-api.js"></script>

@@ -5,6 +5,15 @@
   "description": "Analyze and solve your Chess.com games with real-time suggestions.",
   "permissions": ["activeTab", "storage", "offscreen", "scripting"],
   "host_permissions": ["*://www.chess.com/*"],
+  "content_security_policy": {
+    "extension_pages": "script-src 'self' 'wasm-unsafe-eval'; object-src 'self';"
+  },
+  "cross_origin_embedder_policy": {
+    "value": "require-corp"
+  },
+  "cross_origin_opener_policy": {
+    "value": "same-origin"
+  },
   "background": {
     "service_worker": "js/background.chrome.js"
   },

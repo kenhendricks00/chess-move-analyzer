@@ -1,0 +1,13 @@
+{
+  "name": "chess-move-analyzer",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "check": "tsc -p tsconfig.json --noEmit"
+  },
+  "devDependencies": {
+    "stockfish": "18.0.0",
+    "typescript": "^5.9.3"
+  }
+}

@@ -1,12 +1,13 @@
 (function initExtensionApi(global) {
+  const globalApi = global as any;
   const browserApi =
-    typeof global.browser !== "undefined" ? global.browser : global.chrome;
+    typeof globalApi.browser !== "undefined" ? globalApi.browser : globalApi.chrome;
 
   if (!browserApi) {
     throw new Error("No browser extension API found.");
   }
 
-  const isPromiseNative = typeof global.browser !== "undefined";
+  const isPromiseNative = typeof globalApi.browser !== "undefined";
 
   function wrapMethod(context, methodName) {
     if (!context || typeof context[methodName] !== "function") {
@@ -26,7 +27,7 @@
       new Promise((resolve, reject) => {
         try {
           method.call(context, ...args, (result) => {
-            const error = global.chrome?.runtime?.lastError;
+            const error = globalApi.chrome?.runtime?.lastError;
             if (error) {
               reject(new Error(error.message));
               return;
@@ -40,7 +41,7 @@
       });
   }
 
-  global.extensionAPI = {
+  globalApi.extensionAPI = {
     raw: browserApi,
     runtime: {
       getURL: browserApi.runtime.getURL.bind(browserApi.runtime),

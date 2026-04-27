@@ -1,3 +1,4 @@
+(function initChromeBackground() {
 const OFFSCREEN_DOCUMENT_PATH = "pub/offscreen.html";
 let offscreenDocumentPromise = null;
 let offscreenDocumentReady = false;
@@ -14,6 +15,17 @@ function sendRuntimeMessage(message) {
       resolve(response);
     });
   });
+}
+
+function isBenignAnalysisError(error) {
+  const message = error?.message || String(error || "");
+  return (
+    message.includes("Analysis superseded") ||
+    message.includes("message channel closed") ||
+    message.includes("Receiving end does not exist") ||
+    message.includes("Could not establish connection") ||
+    message.includes("Extension context invalidated")
+  );
 }
 
 async function ensureOffscreenDocument() {
@@ -55,26 +67,41 @@ async function ensureOffscreenDocument() {
   return offscreenDocumentPromise;
 }
 
+async function ensureOffscreenReceiver() {
+  await ensureOffscreenDocument();
+  await sendRuntimeMessage({
+    target: "offscreen",
+    action: "ping",
+  });
+}
+
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (message?.target === "offscreen" || message?.action !== "analyzeBoard") {
     return undefined;
   }
 
-  ensureOffscreenDocument()
+  ensureOffscreenReceiver()
     .then(() =>
       sendRuntimeMessage({
         target: "offscreen",
         action: "analyzeBoard",
         fen: message.fen,
+        options: message.options,
       })
     )
     .then((response) => {
       sendResponse(response);
     })
     .catch((error) => {
+      if (isBenignAnalysisError(error)) {
+        sendResponse({ superseded: true });
+        return;
+      }
+
       console.error("Offscreen analysis error:", error);
       sendResponse({ error: error.message });
     });
 
   return true;
 });
+})();

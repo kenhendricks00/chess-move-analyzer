@@ -23,6 +23,27 @@ h1 {
   margin-bottom: 20px;
 }
 
+.settings-section {
+  margin-bottom: 14px;
+}
+
+.settings-section label {
+  display: block;
+  margin-bottom: 8px;
+  color: #a8a8a8;
+  font-size: 13px;
+}
+
+.settings-section select {
+  width: 100%;
+  padding: 10px;
+  border: 1px solid #404040;
+  border-radius: 4px;
+  background: #262421;
+  color: #fff;
+  font-size: 14px;
+}
+
 .color-toggle-label {
   display: block;
   margin-bottom: 12px;

@@ -1,0 +1,6 @@
+dist/
+node_modules/
+src/js/
+src/stockfish/
+*.tgz
+chess-move-analyzer/
