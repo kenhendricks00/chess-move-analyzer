@@ -205,6 +205,7 @@
       const task = this.currentTask;
       const analysis: AnalysisResult = {
         move: bestMove,
+        activeColor: this.getFenActiveColor(task.fen),
         engineMode: task.settings.engineMode,
         searchMode: task.settings.searchMode,
         searchLimit: task.settings.searchLimit,
@@ -238,6 +239,7 @@
       const multipvMatch = line.match(/\bmultipv\s+(\d+)/);
       const scoreMatch = line.match(/\bscore\s+(cp|mate)\s+(-?\d+)/);
       const depthMatch = line.match(/\bdepth\s+(\d+)/);
+      const wdlMatch = line.match(/\bwdl\s+(\d+)\s+(\d+)\s+(\d+)/);
       const multipv = multipvMatch ? Number.parseInt(multipvMatch[1], 10) : 1;
       const pv = pvMatch[1].trim().split(/\s+/);
 
@@ -248,7 +250,18 @@
         depth: depthMatch ? Number.parseInt(depthMatch[1], 10) : null,
         scoreType: scoreMatch ? (scoreMatch[1] as "cp" | "mate") : null,
         score: scoreMatch ? Number.parseInt(scoreMatch[2], 10) : null,
+        wdl: wdlMatch
+          ? {
+              win: Number.parseInt(wdlMatch[1], 10),
+              draw: Number.parseInt(wdlMatch[2], 10),
+              loss: Number.parseInt(wdlMatch[3], 10),
+            }
+          : null,
       });
+    }
+
+    getFenActiveColor(fen: string): "w" | "b" {
+      return fen.split(/\s+/)[1] === "b" ? "b" : "w";
     }
 
     getSortedLines(task: QueuedAnalysisTask): CandidateLine[] {

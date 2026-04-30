@@ -23,10 +23,16 @@ interface CandidateLine {
   depth: number | null;
   scoreType: "cp" | "mate" | null;
   score: number | null;
+  wdl?: {
+    win: number;
+    draw: number;
+    loss: number;
+  } | null;
 }
 
 interface AnalysisResult {
   move?: string;
+  activeColor?: "w" | "b";
   engineMode?: EngineMode;
   searchMode?: SearchMode;
   searchLimit?: number;

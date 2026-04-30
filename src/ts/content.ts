@@ -6,9 +6,13 @@ let activeAnalysisId = 0;
 let latestAnalysisFen = null;
 let pendingAnalysisTimer = null;
 let boardSettleTimer = null;
-let canAnalyzeCurrentPosition = false;
 let lastObservedBoardState = null;
 let lastObservedBoardSignature = null;
+let lastKnownActiveColor = "w";
+let latestCompletedAnalysis = null;
+let latestMoveReview = null;
+let moveQualityTotals = createEmptyQualityTotals();
+let accuracyTotals = createEmptyAccuracyTotals();
 let selectedEngineMode = "full";
 let selectedAnalysisSettings = {
   searchMode: "time",
@@ -119,6 +123,26 @@ loadingText.textContent = "Analyzing position...";
 loadingToast.appendChild(spinner);
 loadingToast.appendChild(loadingText);
 toastContainer.appendChild(loadingToast);
+
+const scoreboardPanel = document.createElement("div");
+scoreboardPanel.style.cssText = `
+  position: fixed;
+  top: 20px;
+  left: 20px;
+  z-index: 10000;
+  width: 320px;
+  max-width: calc(100vw - 40px);
+  background: #262421;
+  color: #fff;
+  border: 1px solid #404040;
+  border-radius: 6px;
+  box-shadow: 0 4px 18px rgba(0, 0, 0, 0.24);
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
+  font-size: 13px;
+  display: none;
+  overflow: hidden;
+`;
+document.body.appendChild(scoreboardPanel);
 
 function showLoadingLegacy(activeColor) {
   if (!isAutoAnalyzeEnabled) return;
@@ -326,6 +350,14 @@ function getColorLabel(activeColor) {
   return activeColor === "b" ? "Black" : "White";
 }
 
+function getOpponentColor(color) {
+  return color === "b" ? "w" : "b";
+}
+
+function getFallbackActiveColor(playerColor) {
+  return playerColor === "black" ? "b" : "w";
+}
+
 function formatScore(line) {
   if (!line || line.score === null || line.score === undefined) {
     return "";
@@ -337,6 +369,365 @@ function formatScore(line) {
 
   const pawns = line.score / 100;
   return `${pawns > 0 ? "+" : ""}${pawns.toFixed(2)}`;
+}
+
+function getLineWhiteCentipawns(line, activeColor) {
+  if (!line || line.score === null || line.score === undefined) {
+    return 0;
+  }
+
+  if (line.scoreType === "mate") {
+    const mateForWhite = activeColor === "w" ? line.score : -line.score;
+    const direction = mateForWhite >= 0 ? 1 : -1;
+    return direction * (100000 - Math.min(Math.abs(mateForWhite), 99) * 1000);
+  }
+
+  return activeColor === "w" ? line.score : -line.score;
+}
+
+function getLineCentipawnsForColor(line, activeColor, color) {
+  const whiteCp = getLineWhiteCentipawns(line, activeColor);
+  return color === "w" ? whiteCp : -whiteCp;
+}
+
+function estimateWhiteWinPercentFromCp(cp) {
+  return 100 / (1 + Math.exp(-cp / 250));
+}
+
+function getWinningChances(line, activeColor) {
+  if (!line) {
+    return { white: 50, draw: 0, black: 50 };
+  }
+
+  if (line.wdl) {
+    const white = activeColor === "w" ? line.wdl.win : line.wdl.loss;
+    const draw = line.wdl.draw;
+    const black = activeColor === "w" ? line.wdl.loss : line.wdl.win;
+
+    return {
+      white: white / 10,
+      draw: draw / 10,
+      black: black / 10,
+    };
+  }
+
+  const white = estimateWhiteWinPercentFromCp(
+    getLineWhiteCentipawns(line, activeColor)
+  );
+  return {
+    white,
+    draw: 0,
+    black: 100 - white,
+  };
+}
+
+function getExpectedScoreForColor(line, activeColor, color) {
+  const chances = getWinningChances(line, activeColor);
+  const expectedWhite = (chances.white + chances.draw * 0.5) / 100;
+  return color === "w" ? expectedWhite : 1 - expectedWhite;
+}
+
+function formatWhiteScore(line, activeColor) {
+  if (!line || line.score === null || line.score === undefined) {
+    return "0.00";
+  }
+
+  if (line.scoreType === "mate") {
+    const mateForWhite = activeColor === "w" ? line.score : -line.score;
+    return mateForWhite >= 0 ? `M${mateForWhite}` : `-M${Math.abs(mateForWhite)}`;
+  }
+
+  const whitePawns = getLineWhiteCentipawns(line, activeColor) / 100;
+  return `${whitePawns > 0 ? "+" : ""}${whitePawns.toFixed(2)}`;
+}
+
+function roundPercent(value) {
+  return Math.max(0, Math.min(100, Math.round(value)));
+}
+
+function createEmptyQualityTotals() {
+  return {
+    w: { brilliant: 0, great: 0, best: 0, mistake: 0, miss: 0, blunder: 0 },
+    b: { brilliant: 0, great: 0, best: 0, mistake: 0, miss: 0, blunder: 0 },
+  };
+}
+
+function createEmptyAccuracyTotals() {
+  return {
+    w: { moves: 0, expectedDrop: 0 },
+    b: { moves: 0, expectedDrop: 0 },
+  };
+}
+
+function resetReviewState() {
+  latestCompletedAnalysis = null;
+  latestMoveReview = null;
+  moveQualityTotals = createEmptyQualityTotals();
+  accuracyTotals = createEmptyAccuracyTotals();
+}
+
+function recordMoveQuality(color, quality) {
+  if (!quality || !moveQualityTotals[color]) {
+    return;
+  }
+
+  moveQualityTotals[color][quality.key] += 1;
+  accuracyTotals[color].moves += 1;
+  accuracyTotals[color].expectedDrop += quality.expectedDrop;
+}
+
+function getAccuracy(color) {
+  const stats = accuracyTotals[color];
+  if (!stats || stats.moves === 0) {
+    return "-";
+  }
+
+  const averageDrop = stats.expectedDrop / stats.moves;
+  return Math.max(0, Math.min(100, 100 - averageDrop * 100)).toFixed(1);
+}
+
+function getQualityColor(tone) {
+  const colors = {
+    brilliant: "#26c2a3",
+    great: "#86a8c8",
+    best: "#7eb957",
+    mistake: "#d45b4f",
+    miss: "#f07065",
+    blunder: "#c83a3a",
+  };
+  return colors[tone] || colors.best;
+}
+
+function classifyMoveQuality(playedMove, moverColor, previousAnalysis, currentAnalysis) {
+  const previousLine = previousAnalysis?.lines?.[0];
+  const currentLine = currentAnalysis?.lines?.[0];
+  if (!playedMove || !previousLine || !currentLine) {
+    return null;
+  }
+
+  const previousActiveColor = previousAnalysis.activeColor || moverColor;
+  const currentActiveColor =
+    currentAnalysis.activeColor || getOpponentColor(moverColor);
+  const bestExpected = getExpectedScoreForColor(
+    previousLine,
+    previousActiveColor,
+    moverColor
+  );
+  const playedExpected = getExpectedScoreForColor(
+    currentLine,
+    currentActiveColor,
+    moverColor
+  );
+  const expectedDrop = Math.max(0, bestExpected - playedExpected);
+  const bestCp = getLineCentipawnsForColor(
+    previousLine,
+    previousActiveColor,
+    moverColor
+  );
+  const playedCp = getLineCentipawnsForColor(
+    currentLine,
+    currentActiveColor,
+    moverColor
+  );
+  const centipawnLoss = Math.max(0, bestCp - playedCp);
+  const bestMove = previousLine.move || previousAnalysis.move;
+  const isBestMove = playedMove === bestMove;
+  const previousWinChance = getExpectedScoreForColor(
+    previousLine,
+    previousActiveColor,
+    moverColor
+  );
+  const secondLine = previousAnalysis?.lines?.[1];
+  const secondBestDrop = secondLine
+    ? Math.max(
+        0,
+        bestExpected -
+          getExpectedScoreForColor(secondLine, previousActiveColor, moverColor)
+      )
+    : 0;
+
+  if (isBestMove && secondBestDrop >= 0.14) {
+    return {
+      key: "brilliant",
+      label: "Brilliant",
+      icon: "!!",
+      tone: "brilliant",
+      expectedDrop,
+      centipawnLoss,
+      bestMove,
+    };
+  }
+
+  if (isBestMove && secondBestDrop >= 0.08) {
+    return {
+      key: "great",
+      label: "Great",
+      icon: "!",
+      tone: "great",
+      expectedDrop,
+      centipawnLoss,
+      bestMove,
+    };
+  }
+
+  if (isBestMove || expectedDrop <= 0.03) {
+    return {
+      key: "best",
+      label: "Best",
+      icon: "*",
+      tone: "best",
+      expectedDrop,
+      centipawnLoss,
+      bestMove,
+    };
+  }
+
+  if (previousWinChance >= 0.75 && expectedDrop >= 0.2) {
+    return {
+      key: "miss",
+      label: "Miss",
+      icon: "X",
+      tone: "miss",
+      expectedDrop,
+      centipawnLoss,
+      bestMove,
+    };
+  }
+
+  if (expectedDrop >= 0.35) {
+    return {
+      key: "blunder",
+      label: "Blunder",
+      icon: "??",
+      tone: "blunder",
+      expectedDrop,
+      centipawnLoss,
+      bestMove,
+    };
+  }
+
+  return {
+    key: "mistake",
+    label: "Mistake",
+    icon: "?",
+    tone: "mistake",
+    expectedDrop,
+    centipawnLoss,
+    bestMove,
+  };
+}
+
+function renderScoreboard(analysis, activeColor, review, status = "") {
+  if (!isAutoAnalyzeEnabled) {
+    scoreboardPanel.style.display = "none";
+    return;
+  }
+
+  const line = analysis?.lines?.[0] || null;
+  const chances = getWinningChances(line, activeColor);
+  const whitePct = roundPercent(chances.white);
+  const drawPct = roundPercent(chances.draw);
+  const blackPct = roundPercent(chances.black);
+  const safeWhiteWidth = Math.max(2, chances.white);
+  const safeDrawWidth = Math.max(chances.draw > 0 ? 2 : 0, chances.draw);
+  const safeBlackWidth = Math.max(2, chances.black);
+  const evalLabel = formatWhiteScore(line, activeColor);
+  const bestMove = analysis?.move || line?.move || "-";
+  const quality = review?.quality || null;
+  const qualityColor = getQualityColor(quality?.tone);
+  const qualityRows = [
+    ["brilliant", "Brilliant", "!!"],
+    ["great", "Great", "!"],
+    ["best", "Best", "*"],
+    ["mistake", "Mistake", "?"],
+    ["miss", "Miss", "X"],
+    ["blunder", "Blunder", "??"],
+  ]
+    .map(([key, label, icon]) => {
+      const color = getQualityColor(key);
+      return `
+        <div style="display:grid; grid-template-columns:1fr 44px 36px 44px; align-items:center; gap:8px; padding:5px 0;">
+          <span style="font-weight:600;">${label}</span>
+          <span style="text-align:right; color:${color}; font-weight:700;">${moveQualityTotals.w[key]}</span>
+          <span style="justify-self:center; width:26px; height:26px; border-radius:50%; background:${color}; color:#111; display:flex; align-items:center; justify-content:center; font-weight:800; font-size:12px;">${icon}</span>
+          <span style="text-align:right; color:${color}; font-weight:700;">${moveQualityTotals.b[key]}</span>
+        </div>
+      `;
+    })
+    .join("");
+  const reviewHtml =
+    review && quality
+      ? `
+        <div style="border-top:1px solid #404040; padding-top:10px; margin-top:10px;">
+          <div style="display:flex; align-items:center; justify-content:space-between; gap:8px;">
+            <span style="color:#b8b8b8;">Last ${getColorLabel(review.moverColor)}</span>
+            <span style="background:${qualityColor}; color:#111; border-radius:4px; padding:3px 7px; font-weight:700;">
+              ${escapeHtml(quality.label)}
+            </span>
+          </div>
+          <div style="display:flex; justify-content:space-between; gap:8px; margin-top:7px; color:#d7d7d7;">
+            <span>${escapeHtml(review.move)}</span>
+            <span style="color:#a8a8a8;">-${Math.round(quality.expectedDrop * 100)}% EP</span>
+          </div>
+          ${
+            quality.bestMove && quality.bestMove !== review.move
+              ? `<div style="color:#a8a8a8; margin-top:5px;">Best was ${escapeHtml(
+                  quality.bestMove
+                )}</div>`
+              : ""
+          }
+        </div>
+      `
+      : "";
+
+  scoreboardPanel.innerHTML = `
+    <div style="padding:12px 14px 13px;">
+      <div style="display:flex; justify-content:space-between; align-items:center; gap:10px; margin-bottom:10px;">
+        <div style="font-weight:700; font-size:14px;">Live Scoreboard</div>
+        <div style="color:#a8a8a8; font-size:12px;">${escapeHtml(status)}</div>
+      </div>
+      <div style="display:flex; justify-content:space-between; gap:8px; margin-bottom:8px;">
+        <span style="color:#b8b8b8;">Turn</span>
+        <span style="font-weight:700;">${getColorLabel(activeColor)}</span>
+      </div>
+      <div style="display:flex; justify-content:space-between; gap:8px; margin-bottom:10px;">
+        <span style="color:#b8b8b8;">Eval</span>
+        <span style="font-weight:700;">${escapeHtml(evalLabel)}</span>
+      </div>
+      <div style="height:12px; display:flex; overflow:hidden; border-radius:3px; background:#111; margin-bottom:8px;">
+        <div style="width:${safeWhiteWidth}%; background:#f2f2f2;"></div>
+        <div style="width:${safeDrawWidth}%; background:#8d8d8d;"></div>
+        <div style="width:${safeBlackWidth}%; background:#111;"></div>
+      </div>
+      <div style="display:grid; grid-template-columns:1fr 1fr 1fr; gap:8px; color:#cfcfcf; font-size:12px;">
+        <span>White ${whitePct}%</span>
+        <span style="text-align:center;">Draw ${drawPct}%</span>
+        <span style="text-align:right;">Black ${blackPct}%</span>
+      </div>
+      <div style="display:grid; grid-template-columns:1fr 1fr 1fr; gap:8px; align-items:center; border-top:1px solid #404040; padding-top:10px; margin-top:10px;">
+        <span style="color:#b8b8b8;">Accuracy</span>
+        <span style="text-align:center; font-weight:700;">${getAccuracy("w")}</span>
+        <span style="text-align:right; font-weight:700;">${getAccuracy("b")}</span>
+      </div>
+      <div style="border-top:1px solid #404040; padding-top:10px; margin-top:10px;">
+        <div style="display:flex; justify-content:space-between; gap:8px;">
+          <span style="color:#b8b8b8;">Best for ${getColorLabel(activeColor)}</span>
+          <span style="font-weight:700;">${escapeHtml(bestMove)}</span>
+        </div>
+      </div>
+      ${reviewHtml}
+      <div style="border-top:1px solid #404040; padding-top:9px; margin-top:10px;">
+        <div style="display:grid; grid-template-columns:1fr 44px 36px 44px; gap:8px; color:#a8a8a8; font-size:12px; margin-bottom:3px;">
+          <span>Moves</span>
+          <span style="text-align:right;">White</span>
+          <span></span>
+          <span style="text-align:right;">Black</span>
+        </div>
+        ${qualityRows}
+      </div>
+    </div>
+  `;
+  scoreboardPanel.style.display = "block";
 }
 
 function escapeHtml(value) {
@@ -375,6 +766,8 @@ function renderCandidateLines(lines = []) {
 function showBestMove(analysis, activeColor) {
   if (!isAutoAnalyzeEnabled) return;
   const move = typeof analysis === "string" ? analysis : analysis.move;
+  const resolvedActiveColor =
+    typeof analysis === "string" ? activeColor : analysis.activeColor || activeColor;
   const lines = typeof analysis === "string" ? [] : analysis.lines || [];
   const requestedLines =
     typeof analysis === "string"
@@ -425,7 +818,7 @@ function showBestMove(analysis, activeColor) {
 
     moveDisplay.innerHTML = `
       <div style="font-weight: bold; margin-bottom: 4px;">Best for ${getColorLabel(
-        activeColor
+        resolvedActiveColor
       )}: ${move.substring(
         0,
         4
@@ -436,7 +829,7 @@ function showBestMove(analysis, activeColor) {
     `;
   } else {
     moveDisplay.innerHTML = `
-      <div style="font-weight: bold;">Best for ${getColorLabel(activeColor)}: ${move}</div>
+      <div style="font-weight: bold;">Best for ${getColorLabel(resolvedActiveColor)}: ${move}</div>
       <div style="font-size: 11px; color: #8f8f8f; margin-top: 6px;">${modeLabel}</div>
       ${candidateLines}
     `;
@@ -445,6 +838,9 @@ function showBestMove(analysis, activeColor) {
   moveDisplay.style.display = "block";
   hideLoading();
   highlightBestMove(move, lines);
+  if (typeof analysis !== "string") {
+    renderScoreboard(analysis, resolvedActiveColor, latestMoveReview, "ready");
+  }
 }
 
 function hideBestMoveLegacy() {
@@ -456,6 +852,7 @@ function hideBestMoveLegacy() {
 function hideAnalysisUi() {
   hideLoading();
   moveDisplay.style.display = "none";
+  scoreboardPanel.style.display = "none";
   clearHighlights();
 }
 
@@ -485,29 +882,28 @@ function cancelBoardSettleCheck() {
 }
 
 function invalidateCurrentAnalysis() {
-  canAnalyzeCurrentPosition = false;
   activeAnalysisId++;
   latestAnalysisFen = null;
+  resetReviewState();
   cancelPendingAnalysis();
   cancelBoardSettleCheck();
   hideAnalysisUi();
 }
 
-function scheduleAnalysisAfterOpponentMove(playerColor) {
+function scheduleAnalysis(activeColor, reviewSeed = null) {
   cancelPendingAnalysis();
   activeAnalysisId++;
   latestAnalysisFen = null;
-  hideAnalysisUi();
-  canAnalyzeCurrentPosition = true;
+  lastKnownActiveColor = activeColor;
 
   pendingAnalysisTimer = setTimeout(() => {
     pendingAnalysisTimer = null;
-    if (!isAutoAnalyzeEnabled || !canAnalyzeCurrentPosition) {
+    if (!isAutoAnalyzeEnabled) {
       return;
     }
 
-    analyzeBoardState(playerColor);
-  }, 700);
+    analyzeBoardState(activeColor, reviewSeed);
+  }, 250);
 }
 
 function serializeBoard(board) {
@@ -530,11 +926,11 @@ function getChangedPieces(previousBoard, currentBoard) {
       }
 
       if (previousPiece) {
-        removed.push(previousPiece);
+        removed.push({ piece: previousPiece, row, col });
       }
 
       if (currentPiece) {
-        added.push(currentPiece);
+        added.push({ piece: currentPiece, row, col });
       }
     }
   }
@@ -549,15 +945,129 @@ function inferMovedColor(previousBoard, currentBoard) {
 
   const { removed, added } = getChangedPieces(previousBoard, currentBoard);
   const movedColors = ["w", "b"].filter((color) => {
-    const removedOwn = removed.some((piece) => piece[0] === color);
-    const addedOwn = added.some((piece) => piece[0] === color);
+    const removedOwn = removed.some((item) => item.piece[0] === color);
+    const addedOwn = added.some((item) => item.piece[0] === color);
     return removedOwn && addedOwn;
   });
 
   return movedColors.length === 1 ? movedColors[0] : null;
 }
 
-function scheduleBoardSettleCheck(playerColor) {
+function isLikelyGameReset(previousBoard, currentBoard) {
+  if (!previousBoard || !currentBoard) {
+    return false;
+  }
+
+  const { removed, added } = getChangedPieces(previousBoard, currentBoard);
+  return removed.length + added.length > 6;
+}
+
+function squareFromRowCol(row, col) {
+  return `${"abcdefgh"[col]}${8 - row}`;
+}
+
+function inferPlayedMove(previousBoard, currentBoard) {
+  const movedColor = inferMovedColor(previousBoard, currentBoard);
+  if (!movedColor) {
+    return null;
+  }
+
+  const { removed, added } = getChangedPieces(previousBoard, currentBoard);
+  const ownRemoved = removed.filter((item) => item.piece[0] === movedColor);
+  const ownAdded = added.filter((item) => item.piece[0] === movedColor);
+  if (ownRemoved.length === 0 || ownAdded.length === 0) {
+    return null;
+  }
+
+  const kingRemoved = ownRemoved.find((item) => item.piece[1] === "k");
+  const kingAdded = ownAdded.find((item) => item.piece[1] === "k");
+  if (kingRemoved && kingAdded) {
+    return {
+      movedColor,
+      move: `${squareFromRowCol(kingRemoved.row, kingRemoved.col)}${squareFromRowCol(
+        kingAdded.row,
+        kingAdded.col
+      )}`,
+    };
+  }
+
+  const pawnRemoved = ownRemoved.find((item) => item.piece[1] === "p");
+  const promotedPiece = ownAdded.find(
+    (item) => item.piece[1] !== "p" && item.piece[1] !== "k"
+  );
+  if (pawnRemoved && promotedPiece && (promotedPiece.row === 0 || promotedPiece.row === 7)) {
+    return {
+      movedColor,
+      move: `${squareFromRowCol(pawnRemoved.row, pawnRemoved.col)}${squareFromRowCol(
+        promotedPiece.row,
+        promotedPiece.col
+      )}${promotedPiece.piece[1]}`,
+    };
+  }
+
+  const from = ownRemoved[0];
+  const to = ownAdded[0];
+  return {
+    movedColor,
+    move: `${squareFromRowCol(from.row, from.col)}${squareFromRowCol(to.row, to.col)}`,
+  };
+}
+
+function getMoveTextPlyCount() {
+  const selectorGroups = [
+    "vertical-move-list [data-ply]",
+    "vertical-move-list .node",
+    "vertical-move-list .move",
+    ".move-list [data-ply]",
+    ".move-list .node",
+    ".move-list .move",
+    ".main-line-row .node",
+  ];
+  const seen = new Set();
+  const movePattern =
+    /^(O-O-O|O-O|[KQRBN]?[a-h]?[1-8]?x?[a-h][1-8](=[QRBN])?[+#]?|[a-h]x[a-h][1-8](=[QRBN])?[+#]?)$/;
+  let count = 0;
+  let maxPly = 0;
+
+  selectorGroups.forEach((selector) => {
+    document.querySelectorAll(selector).forEach((node) => {
+      if (seen.has(node)) {
+        return;
+      }
+      seen.add(node);
+
+      const element = node as HTMLElement;
+      const ply = Number.parseInt(
+        element.dataset?.ply || element.getAttribute("data-ply") || "",
+        10
+      );
+      if (Number.isFinite(ply)) {
+        maxPly = Math.max(maxPly, ply);
+      }
+
+      const text = (element.textContent || "")
+        .trim()
+        .replace(/[!?]+$/g, "")
+        .replace(/[+#]+$/g, "");
+      if (movePattern.test(text)) {
+        count++;
+      }
+    });
+  });
+
+  return count || maxPly || null;
+}
+
+function inferActiveColorFromPage(fallbackColor) {
+  const plyCount = getMoveTextPlyCount();
+  if (Number.isFinite(plyCount)) {
+    return plyCount % 2 === 0 ? "w" : "b";
+  }
+
+  return fallbackColor;
+}
+
+function scheduleBoardSettleCheck() {
   cancelBoardSettleCheck();
 
   boardSettleTimer = setTimeout(() => {
@@ -572,34 +1082,43 @@ function scheduleBoardSettleCheck(playerColor) {
       return;
     }
 
-    const movedColor = inferMovedColor(lastObservedBoardState, currentBoard);
-    lastObservedBoardState = currentBoard;
-    lastObservedBoardSignature = currentSignature;
-
-    const playerPieceColor = playerColor === "white" ? "w" : "b";
-    const opponentPieceColor = playerColor === "white" ? "b" : "w";
-
-    if (movedColor === playerPieceColor) {
-      invalidateCurrentAnalysis();
+    if (isLikelyGameReset(lastObservedBoardState, currentBoard)) {
+      resetReviewState();
+      lastKnownActiveColor = inferActiveColorFromPage(lastKnownActiveColor);
+      lastObservedBoardState = currentBoard;
+      lastObservedBoardSignature = currentSignature;
+      scheduleAnalysis(lastKnownActiveColor);
       return;
     }
 
-    if (movedColor === opponentPieceColor || movedColor === null) {
-      scheduleAnalysisAfterOpponentMove(playerColor);
-    }
+    const playedMove = inferPlayedMove(lastObservedBoardState, currentBoard);
+    const movedColor = playedMove?.movedColor || inferMovedColor(lastObservedBoardState, currentBoard);
+    const activeTurn = movedColor
+      ? getOpponentColor(movedColor)
+      : getOpponentColor(lastKnownActiveColor);
+    const reviewSeed =
+      playedMove &&
+      latestCompletedAnalysis &&
+      latestCompletedAnalysis.activeColor === movedColor
+        ? {
+            move: playedMove.move,
+            moverColor: movedColor,
+            previousAnalysis: latestCompletedAnalysis,
+          }
+        : null;
+
+    lastObservedBoardState = currentBoard;
+    lastObservedBoardSignature = currentSignature;
+
+    scheduleAnalysis(activeTurn, reviewSeed);
   }, 700);
 }
 
-function analyzeBoardState(playerColor) {
+function analyzeBoardState(activeColor = lastKnownActiveColor, reviewSeed = null) {
   if (!isAutoAnalyzeEnabled) {
     activeAnalysisId++;
     latestAnalysisFen = null;
     hideBestMove();
-    return;
-  }
-
-  if (!canAnalyzeCurrentPosition) {
-    console.log("Waiting for opponent move before analyzing.");
     return;
   }
 
@@ -612,23 +1131,15 @@ function analyzeBoardState(playerColor) {
     return;
   }
 
-  const activeTurn = playerColor === "white" ? "w" : "b";
+  const activeTurn = activeColor === "b" ? "b" : "w";
   const fen = boardToFen(boardState, activeTurn);
-
-  // Validate turn
-  const currentTurn = fen.split(" ")[1];
-  if (currentTurn !== activeTurn) {
-    console.log("Not player's turn");
-    activeAnalysisId++;
-    latestAnalysisFen = null;
-    hideBestMove();
-    return;
-  }
 
   const analysisId = ++activeAnalysisId;
   latestAnalysisFen = fen;
+  lastKnownActiveColor = activeTurn;
 
   showLoading(activeTurn);
+  renderScoreboard(null, activeTurn, latestMoveReview, "analyzing");
 
   extensionAPI.runtime
     .sendMessage({
@@ -637,6 +1148,7 @@ function analyzeBoardState(playerColor) {
       options: {
         engineMode: selectedEngineMode,
         ...selectedAnalysisSettings,
+        multiPv: Math.max(2, selectedAnalysisSettings.multiPv || 1),
       },
     })
     .then((analysis) => {
@@ -664,6 +1176,24 @@ function analyzeBoardState(playerColor) {
 
       if (analysis && analysis.move) {
         console.log("Received analysis:", analysis.move);
+        analysis.activeColor = analysis.activeColor || activeTurn;
+        latestCompletedAnalysis = analysis;
+        if (reviewSeed) {
+          const quality = classifyMoveQuality(
+            reviewSeed.move,
+            reviewSeed.moverColor,
+            reviewSeed.previousAnalysis,
+            analysis
+          );
+          latestMoveReview = quality
+            ? {
+                move: reviewSeed.move,
+                moverColor: reviewSeed.moverColor,
+                quality,
+              }
+            : null;
+          recordMoveQuality(reviewSeed.moverColor, quality);
+        }
         showBestMove(analysis, activeTurn);
       } else {
         hideAnalysisUi();
@@ -691,6 +1221,9 @@ function setupMoveObserver(playerColor) {
 
   lastObservedBoardState = getBoardState();
   lastObservedBoardSignature = serializeBoard(lastObservedBoardState);
+  lastKnownActiveColor = inferActiveColorFromPage(
+    getFallbackActiveColor(playerColor)
+  );
 
   // Wait until Chess.com finishes its move animation, then compare board snapshots.
   moveObserver = new MutationObserver((mutations) => {
@@ -706,7 +1239,7 @@ function setupMoveObserver(playerColor) {
     });
 
     if (hasBoardChange) {
-      scheduleBoardSettleCheck(playerColor);
+      scheduleBoardSettleCheck();
     }
   });
 
@@ -739,8 +1272,7 @@ extensionAPI.runtime.onMessage.addListener((message, sender, sendResponse) => {
         console.log("Starting analysis with color:", result.playerColor);
         invalidateCurrentAnalysis();
         setupMoveObserver(result.playerColor || "white");
-        canAnalyzeCurrentPosition = true;
-        analyzeBoardState(result.playerColor || "white");
+        analyzeBoardState(lastKnownActiveColor);
       });
     } else {
       invalidateCurrentAnalysis();
@@ -757,8 +1289,7 @@ extensionAPI.runtime.onMessage.addListener((message, sender, sendResponse) => {
     invalidateCurrentAnalysis();
     if (isAutoAnalyzeEnabled) {
       setupMoveObserver(message.color || "white");
-      canAnalyzeCurrentPosition = true;
-      analyzeBoardState(message.color || "white");
+      analyzeBoardState(lastKnownActiveColor);
     }
     sendResponse({ ok: true });
     return undefined;
@@ -779,10 +1310,7 @@ extensionAPI.runtime.onMessage.addListener((message, sender, sendResponse) => {
     cancelPendingAnalysis();
     hideAnalysisUi();
     if (isAutoAnalyzeEnabled) {
-      extensionAPI.storage.local.get("playerColor").then((result) => {
-        canAnalyzeCurrentPosition = true;
-        analyzeBoardState(result.playerColor || "white");
-      });
+      analyzeBoardState(lastKnownActiveColor);
     }
     sendResponse({
       ok: true,
