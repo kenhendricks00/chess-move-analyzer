@@ -380,7 +380,7 @@ function getOpponentColor(color) {
 }
 
 function getFallbackActiveColor(playerColor) {
-  return "w";
+  return playerColor === "black" ? "b" : "w";
 }
 
 function normalizePredictionSide(value) {
@@ -451,21 +451,43 @@ function estimateWhiteWinPercentFromCp(cp) {
   return 100 / (1 + Math.exp(-cp / 250));
 }
 
+function normalizeWdlChances(wdl) {
+  const win = Number(wdl?.win || 0);
+  const draw = Number(wdl?.draw || 0);
+  const loss = Number(wdl?.loss || 0);
+  const total = win + draw + loss;
+
+  if (total <= 0) {
+    return null;
+  }
+
+  return {
+    win: (win / total) * 100,
+    draw: (draw / total) * 100,
+    loss: (loss / total) * 100,
+  };
+}
+
 function getWinningChances(line, activeColor) {
   if (!line) {
     return { white: 50, draw: 0, black: 50 };
   }
 
   if (line.wdl) {
-    const white = activeColor === "w" ? line.wdl.win : line.wdl.loss;
-    const draw = line.wdl.draw;
-    const black = activeColor === "w" ? line.wdl.loss : line.wdl.win;
+    const sideToMoveChances = normalizeWdlChances(line.wdl);
 
-    return {
-      white: white / 10,
-      draw: draw / 10,
-      black: black / 10,
-    };
+    if (sideToMoveChances) {
+      const white =
+        activeColor === "w" ? sideToMoveChances.win : sideToMoveChances.loss;
+      const black =
+        activeColor === "w" ? sideToMoveChances.loss : sideToMoveChances.win;
+
+      return {
+        white,
+        draw: sideToMoveChances.draw,
+        black,
+      };
+    }
   }
 
   const white = estimateWhiteWinPercentFromCp(
@@ -1262,18 +1284,21 @@ function inferPlayedMove(previousBoard, currentBoard) {
 }
 
 function getMoveTextPlyCount() {
+  const movePattern =
+    /^(O-O-O|O-O|[KQRBN]?[a-h]?[1-8]?x?[a-h][1-8](=[QRBN])?[+#]?|[a-h]x?[a-h][1-8](=[QRBN])?[+#]?|[a-h][18]=[QRBN][+#]?)$/;
   const selectorGroups = [
     "vertical-move-list [data-ply]",
+    "wc-vertical-move-list [data-ply]",
     "vertical-move-list .node",
+    "wc-vertical-move-list .node",
     "vertical-move-list .move",
+    "wc-vertical-move-list .move",
     ".move-list [data-ply]",
     ".move-list .node",
     ".move-list .move",
     ".main-line-row .node",
   ];
   const seen = new Set();
-  const movePattern =
-    /^(O-O-O|O-O|[KQRBN]?[a-h]?[1-8]?x?[a-h][1-8](=[QRBN])?[+#]?|[a-h]x[a-h][1-8](=[QRBN])?[+#]?)$/;
   let count = 0;
   let maxPly = 0;
 
@@ -1303,7 +1328,45 @@ function getMoveTextPlyCount() {
     });
   });
 
-  return count || maxPly || null;
+  if (count || maxPly) {
+    return Math.max(count, maxPly);
+  }
+
+  const moveListSelectors = [
+    "vertical-move-list",
+    "wc-vertical-move-list",
+    ".move-list",
+    ".main-line",
+    ".main-line-row",
+    "[class*='move-list']",
+  ];
+
+  for (const selector of moveListSelectors) {
+    const element = document.querySelector(selector);
+    const text = element?.textContent || "";
+    const parsedCount = countSanMovesInText(text, movePattern);
+
+    if (parsedCount) {
+      return parsedCount;
+    }
+  }
+
+  return null;
+}
+
+function countSanMovesInText(text, movePattern) {
+  return (text || "")
+    .replace(/\{[^}]*\}/g, " ")
+    .replace(/\d+\.(\.\.)?/g, " ")
+    .replace(/\b(1-0|0-1|1\/2-1\/2|\*)\b/g, " ")
+    .split(/\s+/)
+    .map((token) =>
+      token
+        .trim()
+        .replace(/^[!?]+|[!?]+$/g, "")
+        .replace(/[+#]+$/g, "")
+    )
+    .filter((token) => movePattern.test(token)).length;
 }
 
 function inferActiveColorFromPage(fallbackColor) {
