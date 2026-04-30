@@ -21,6 +21,7 @@ let scoreboardCollapsed = false;
 let moveQualityTotals = createEmptyQualityTotals();
 let accuracyTotals = createEmptyAccuracyTotals();
 let selectedPredictionSide = "both";
+let selectedShowMoveHints = true;
 let selectedEngineMode = "full";
 let selectedAnalysisSettings = {
   searchMode: "time",
@@ -238,7 +239,12 @@ function hideBestMove() {
 }
 
 function showLoading(activeColor) {
-  if (!isAutoAnalyzeEnabled) return;
+  if (!isAutoAnalyzeEnabled || !shouldShowMoveHintsForColor(activeColor)) {
+    hideLoading();
+    moveDisplay.style.display = "none";
+    clearHighlights();
+    return;
+  }
   clearHighlights();
   loadingText.textContent = `Analyzing ${getColorLabel(activeColor)} move...`;
   loadingToast.style.display = "flex";
@@ -312,6 +318,10 @@ function highlightBestMove(bestMove, lines = []) {
   // Remove existing highlights
   previousHighlights.forEach((highlight) => highlight.remove());
   previousHighlights = [];
+
+  if (!selectedShowMoveHints) {
+    return;
+  }
 
   const chessboard = document.querySelector("wc-chess-board");
   if (!chessboard) {
@@ -393,6 +403,10 @@ function shouldShowPredictionForColor(activeColor) {
     (selectedPredictionSide === "white" && activeColor === "w") ||
     (selectedPredictionSide === "black" && activeColor === "b")
   );
+}
+
+function shouldShowMoveHintsForColor(activeColor) {
+  return selectedShowMoveHints && shouldShowPredictionForColor(activeColor);
 }
 
 function getSelectedLineLimit() {
@@ -520,8 +534,47 @@ function formatWhiteScore(line, activeColor) {
   return `${whitePawns > 0 ? "+" : ""}${whitePawns.toFixed(2)}`;
 }
 
-function roundPercent(value) {
-  return Math.max(0, Math.min(100, Math.round(value)));
+function formatChancePercent(value) {
+  const number = Number(value);
+  const clamped = Number.isFinite(number)
+    ? Math.max(0, Math.min(100, number))
+    : 0;
+
+  if (clamped === 0 || clamped === 100) {
+    return `${Math.round(clamped)}%`;
+  }
+
+  if (clamped < 0.1) {
+    return "<0.1%";
+  }
+
+  if (clamped > 99.9) {
+    return "99.9%";
+  }
+
+  const rounded = Math.round(clamped * 10) / 10;
+  return `${Number.isInteger(rounded) ? rounded.toFixed(0) : rounded.toFixed(1)}%`;
+}
+
+function getMoveStatsColumns() {
+  if (selectedPredictionSide === "white") {
+    return [
+      { color: "w", label: "You", detail: "White" },
+      { color: "b", label: "Opponent", detail: "Black" },
+    ];
+  }
+
+  if (selectedPredictionSide === "black") {
+    return [
+      { color: "b", label: "You", detail: "Black" },
+      { color: "w", label: "Opponent", detail: "White" },
+    ];
+  }
+
+  return [
+    { color: "w", label: "White", detail: "" },
+    { color: "b", label: "Black", detail: "" },
+  ];
 }
 
 function createEmptyQualityTotals() {
@@ -732,18 +785,38 @@ function renderScoreboard(analysis, activeColor, review, status = "") {
   latestScoreboardState = { analysis, activeColor, review, status };
 
   const line = analysis?.lines?.[0] || null;
-  const chances = getWinningChances(line, activeColor);
-  const whitePct = roundPercent(chances.white);
-  const drawPct = roundPercent(chances.draw);
-  const blackPct = roundPercent(chances.black);
-  const safeWhiteWidth = Math.max(2, chances.white);
-  const safeDrawWidth = Math.max(chances.draw > 0 ? 2 : 0, chances.draw);
-  const safeBlackWidth = Math.max(2, chances.black);
-  const evalLabel = formatWhiteScore(line, activeColor);
+  const hasChanceData =
+    Boolean(line?.wdl) ||
+    (line?.score !== null && line?.score !== undefined);
+  const chances = hasChanceData ? getWinningChances(line, activeColor) : null;
+  const whitePct = chances ? formatChancePercent(chances.white) : "--";
+  const drawPct = chances ? formatChancePercent(chances.draw) : "--";
+  const blackPct = chances ? formatChancePercent(chances.black) : "--";
+  const safeWhiteWidth = chances ? Math.max(2, chances.white) : 33.333;
+  const safeDrawWidth = chances
+    ? Math.max(chances.draw > 0 ? 2 : 0, chances.draw)
+    : 33.333;
+  const safeBlackWidth = chances ? Math.max(2, chances.black) : 33.333;
+  const evalLabel = hasChanceData ? formatWhiteScore(line, activeColor) : "--";
   const canShowPrediction = shouldShowPredictionForColor(activeColor);
   const bestMove = canShowPrediction ? analysis?.move || line?.move || "-" : "-";
   const quality = review?.quality || null;
   const qualityColor = getQualityColor(quality?.tone);
+  const moveStatsColumns = getMoveStatsColumns();
+  const moveStatsHeader = moveStatsColumns
+    .map(
+      (column) => `
+        <div style="text-align:right;">
+          <div style="font-weight:700; color:#f1f1f1;">${column.label}</div>
+          ${
+            column.detail
+              ? `<div style="font-size:11px; color:#a8a8a8;">${column.detail}</div>`
+              : ""
+          }
+        </div>
+      `
+    )
+    .join("");
   const qualityRows = [
     ["brilliant", "Brilliant", "!!"],
     ["great", "Great", "!"],
@@ -754,12 +827,15 @@ function renderScoreboard(analysis, activeColor, review, status = "") {
   ]
     .map(([key, label, icon]) => {
       const color = getQualityColor(key);
+      const [primaryColumn, secondaryColumn] = moveStatsColumns;
       return `
-        <div style="display:grid; grid-template-columns:1fr 44px 36px 44px; align-items:center; gap:8px; padding:5px 0;">
-          <span style="font-weight:600;">${label}</span>
-          <span style="text-align:right; color:${color}; font-weight:700;">${moveQualityTotals.w[key]}</span>
-          <span style="justify-self:center; width:26px; height:26px; border-radius:50%; background:${color}; color:#111; display:flex; align-items:center; justify-content:center; font-weight:800; font-size:12px;">${icon}</span>
-          <span style="text-align:right; color:${color}; font-weight:700;">${moveQualityTotals.b[key]}</span>
+        <div style="display:grid; grid-template-columns:minmax(86px, 1fr) 64px 64px; align-items:center; gap:8px; padding:5px 0;">
+          <span style="display:flex; align-items:center; gap:7px; min-width:0; font-weight:600;">
+            <span style="width:24px; height:24px; border-radius:4px; background:${color}; color:#111; display:inline-flex; align-items:center; justify-content:center; font-weight:800; font-size:12px; flex:0 0 auto;">${icon}</span>
+            <span>${label}</span>
+          </span>
+          <span style="text-align:right; color:${color}; font-weight:700;">${moveQualityTotals[primaryColumn.color][key]}</span>
+          <span style="text-align:right; color:${color}; font-weight:700;">${moveQualityTotals[secondaryColumn.color][key]}</span>
         </div>
       `;
     })
@@ -817,14 +893,20 @@ function renderScoreboard(analysis, activeColor, review, status = "") {
         <div style="width:${safeBlackWidth}%; background:#111;"></div>
       </div>
       <div style="display:grid; grid-template-columns:1fr 1fr 1fr; gap:8px; color:#cfcfcf; font-size:12px;">
-        <span>White ${whitePct}%</span>
-        <span style="text-align:center;">Draw ${drawPct}%</span>
-        <span style="text-align:right;">Black ${blackPct}%</span>
+        <span>White ${whitePct}</span>
+        <span style="text-align:center;">Draw ${drawPct}</span>
+        <span style="text-align:right;">Black ${blackPct}</span>
       </div>
-      <div style="display:grid; grid-template-columns:1fr 1fr 1fr; gap:8px; align-items:center; border-top:1px solid #404040; padding-top:10px; margin-top:10px;">
+      <div style="display:grid; grid-template-columns:1fr 1fr 1fr; gap:8px; align-items:end; border-top:1px solid #404040; padding-top:10px; margin-top:10px;">
         <span style="color:#b8b8b8;">Accuracy</span>
-        <span style="text-align:center; font-weight:700;">${getAccuracy("w")}</span>
-        <span style="text-align:right; font-weight:700;">${getAccuracy("b")}</span>
+        <span style="text-align:center;">
+          <span style="display:block; color:#a8a8a8; font-size:11px;">White</span>
+          <span style="display:block; font-weight:700;">${getAccuracy("w")}</span>
+        </span>
+        <span style="text-align:right;">
+          <span style="display:block; color:#a8a8a8; font-size:11px;">Black</span>
+          <span style="display:block; font-weight:700;">${getAccuracy("b")}</span>
+        </span>
       </div>
       <div style="border-top:1px solid #404040; padding-top:10px; margin-top:10px;">
         <div style="display:flex; justify-content:space-between; gap:8px;">
@@ -838,11 +920,9 @@ function renderScoreboard(analysis, activeColor, review, status = "") {
       </div>
       ${reviewHtml}
       <div style="border-top:1px solid #404040; padding-top:9px; margin-top:10px;">
-        <div style="display:grid; grid-template-columns:1fr 44px 36px 44px; gap:8px; color:#a8a8a8; font-size:12px; margin-bottom:3px;">
+        <div style="display:grid; grid-template-columns:minmax(86px, 1fr) 64px 64px; gap:8px; color:#a8a8a8; font-size:12px; margin-bottom:3px; align-items:end;">
           <span>Moves</span>
-          <span style="text-align:right;">White</span>
-          <span></span>
-          <span style="text-align:right;">Black</span>
+          ${moveStatsHeader}
         </div>
         ${qualityRows}
       </div>
@@ -850,6 +930,20 @@ function renderScoreboard(analysis, activeColor, review, status = "") {
   `;
   scoreboardPanel.innerHTML = headerHtml + bodyHtml;
   scoreboardPanel.style.display = "block";
+}
+
+function renderScoreboardCalculating(activeColor, review) {
+  if (latestScoreboardState?.analysis) {
+    renderScoreboard(
+      latestScoreboardState.analysis,
+      latestScoreboardState.activeColor,
+      latestScoreboardState.review,
+      "計算中"
+    );
+    return;
+  }
+
+  renderScoreboard(null, activeColor, review, "計算中");
 }
 
 function escapeHtml(value) {
@@ -890,6 +984,17 @@ function showBestMove(analysis, activeColor) {
   const move = typeof analysis === "string" ? analysis : analysis.move;
   const resolvedActiveColor =
     typeof analysis === "string" ? activeColor : analysis.activeColor || activeColor;
+
+  if (!shouldShowMoveHintsForColor(resolvedActiveColor)) {
+    hideLoading();
+    moveDisplay.style.display = "none";
+    clearHighlights();
+    if (typeof analysis !== "string") {
+      renderScoreboard(analysis, resolvedActiveColor, latestMoveReview, "ready");
+    }
+    return;
+  }
+
   const lineLimit = getSelectedLineLimit();
   const lines =
     typeof analysis === "string" ? [] : (analysis.lines || []).slice(0, lineLimit);
@@ -1454,14 +1559,14 @@ function analyzeBoardState(activeColor = lastKnownActiveColor, reviewSeed = null
   latestAnalysisFen = fen;
   lastKnownActiveColor = activeTurn;
 
-  if (shouldShowPredictionForColor(activeTurn)) {
+  if (shouldShowMoveHintsForColor(activeTurn)) {
     showLoading(activeTurn);
   } else {
     hideLoading();
     moveDisplay.style.display = "none";
     clearHighlights();
   }
-  renderScoreboard(null, activeTurn, latestMoveReview, "analyzing");
+  renderScoreboardCalculating(activeTurn, latestMoveReview);
 
   extensionAPI.runtime
     .sendMessage({
@@ -1517,7 +1622,7 @@ function analyzeBoardState(activeColor = lastKnownActiveColor, reviewSeed = null
             : null;
           recordMoveQuality(reviewSeed.moverColor, quality);
         }
-        if (shouldShowPredictionForColor(activeTurn)) {
+        if (shouldShowMoveHintsForColor(activeTurn)) {
           showBestMove(analysis, activeTurn);
         } else {
           hideLoading();
@@ -1603,14 +1708,25 @@ extensionAPI.runtime.onMessage.addListener((message, sender, sendResponse) => {
     if (message.color) {
       selectedPredictionSide = normalizePredictionSide(message.color);
     }
+    if (typeof message.showMoveHints === "boolean") {
+      selectedShowMoveHints = message.showMoveHints;
+      if (!selectedShowMoveHints) {
+        hideLoading();
+        moveDisplay.style.display = "none";
+        clearHighlights();
+      }
+    }
     if (isAutoAnalyzeEnabled) {
-      extensionAPI.storage.local.get("playerColor").then((result) => {
-        console.log("Starting analysis with color:", result.playerColor);
-        selectedPredictionSide = normalizePredictionSide(result.playerColor);
-        invalidateCurrentAnalysis();
-        setupMoveObserver(result.playerColor || "white");
-        analyzeBoardState(lastKnownActiveColor);
-      });
+      extensionAPI.storage.local
+        .get(["playerColor", "showMoveHints"])
+        .then((result) => {
+          console.log("Starting analysis with color:", result.playerColor);
+          selectedPredictionSide = normalizePredictionSide(result.playerColor);
+          selectedShowMoveHints = result.showMoveHints !== false;
+          invalidateCurrentAnalysis();
+          setupMoveObserver(result.playerColor || "white");
+          analyzeBoardState(lastKnownActiveColor);
+        });
     } else {
       invalidateCurrentAnalysis();
       if (moveObserver) {
@@ -1618,6 +1734,35 @@ extensionAPI.runtime.onMessage.addListener((message, sender, sendResponse) => {
         moveObserver = null;
       }
       stopBoardPolling();
+    }
+    sendResponse({ ok: true });
+    return undefined;
+  }
+
+  if (message.action === "displaySettingsChanged") {
+    if (message.color) {
+      selectedPredictionSide = normalizePredictionSide(message.color);
+    }
+    if (typeof message.showMoveHints === "boolean") {
+      selectedShowMoveHints = message.showMoveHints;
+    }
+    if (!selectedShowMoveHints) {
+      hideLoading();
+      moveDisplay.style.display = "none";
+      clearHighlights();
+    } else if (isAutoAnalyzeEnabled && latestCompletedAnalysis) {
+      showBestMove(
+        latestCompletedAnalysis,
+        latestCompletedAnalysis.activeColor || lastKnownActiveColor
+      );
+    }
+    if (latestScoreboardState) {
+      renderScoreboard(
+        latestScoreboardState.analysis,
+        latestScoreboardState.activeColor,
+        latestScoreboardState.review,
+        latestScoreboardState.status
+      );
     }
     sendResponse({ ok: true });
     return undefined;

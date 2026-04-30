@@ -125,6 +125,28 @@ async function notifySettingsChanged() {
   });
 }
 
+async function notifyDisplaySettingsChanged() {
+  const state = await extensionAPI.storage.local.get([
+    "autoAnalyzeEnabled",
+    "playerColor",
+    "showMoveHints",
+  ]);
+  if (!state.autoAnalyzeEnabled) {
+    return;
+  }
+
+  const tabs = await extensionAPI.tabs.query({
+    active: true,
+    currentWindow: true,
+  });
+
+  await sendMessageToTab(tabs[0], {
+    action: "displaySettingsChanged",
+    color: normalizePredictionSide(state.playerColor),
+    showMoveHints: state.showMoveHints !== false,
+  });
+}
+
 document.addEventListener("DOMContentLoaded", async () => {
   try {
     // Load preferences
@@ -134,6 +156,7 @@ document.addEventListener("DOMContentLoaded", async () => {
       "engineMode",
       "strengthPreset",
       "multiPv",
+      "showMoveHints",
     ]);
 
     // Set color toggle
@@ -173,6 +196,9 @@ document.addEventListener("DOMContentLoaded", async () => {
       "strengthPreset"
     ) as HTMLSelectElement;
     const multiPvSelect = document.getElementById("multiPv") as HTMLSelectElement;
+    const showMoveHintsInput = document.getElementById(
+      "showMoveHints"
+    ) as HTMLInputElement;
 
     engineModeSelect.value = result.engineMode || "full";
     strengthPresetSelect.value =
@@ -180,6 +206,7 @@ document.addEventListener("DOMContentLoaded", async () => {
         ? "ultimate"
         : result.strengthPreset || "strong";
     multiPvSelect.value = result.multiPv || "2";
+    showMoveHintsInput.checked = result.showMoveHints !== false;
 
     engineModeSelect.addEventListener("change", async () => {
       await extensionAPI.storage.local.set({
@@ -198,6 +225,13 @@ document.addEventListener("DOMContentLoaded", async () => {
     multiPvSelect.addEventListener("change", async () => {
       await extensionAPI.storage.local.set({ multiPv: multiPvSelect.value });
       await notifySettingsChanged();
+    });
+
+    showMoveHintsInput.addEventListener("change", async () => {
+      await extensionAPI.storage.local.set({
+        showMoveHints: showMoveHintsInput.checked,
+      });
+      await notifyDisplaySettingsChanged();
     });
 
     // Color toggle click handler
@@ -259,13 +293,17 @@ document.getElementById("analyze").addEventListener("click", async () => {
     button.textContent = newState ? "Auto Analyze: ON" : "Auto Analyze: OFF";
 
     const settings = await getCurrentEngineSettings();
-    const displaySettings = await extensionAPI.storage.local.get("playerColor");
+    const displaySettings = await extensionAPI.storage.local.get([
+      "playerColor",
+      "showMoveHints",
+    ]);
 
     // Notify content script
     await sendMessageToTab(activeTab, {
       action: "toggleAutoAnalyze",
       enabled: newState,
       color: normalizePredictionSide(displaySettings.playerColor),
+      showMoveHints: displaySettings.showMoveHints !== false,
       engineMode: settings.engineMode,
       analysisSettings: settings.analysisSettings,
     });
