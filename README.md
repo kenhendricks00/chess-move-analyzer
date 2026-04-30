@@ -6,7 +6,12 @@ Browser extension for Chess.com that shows Stockfish.js move suggestions.
 
 - Stockfish.js 18 Full NNUE and Lite engine modes
 - Strength presets from fast time-based search to depth-based Ultimate mode
-- Candidate line display with matching board highlights
+- Candidate line display with matching board highlights, configurable from 1 to 5 lines
+- Live scoreboard with turn, evaluation, win/draw/black chances, best move, and move quality
+- Collapsible in-game scoreboard panel for keeping analysis visible without covering the board
+- Prediction-side controls for White, Black, or Both, with Both as the default tracking mode
+- Move review tracking with best-move matching, centipawn loss, win chance swing, and accuracy totals
+- Improved board polling and FEN state tracking for castling, en passant, halfmove, and fullmove data
 - Chrome MV3 offscreen analysis support
 - Firefox background analysis support
 - TypeScript source in `src/ts`, compiled JavaScript output for extension packaging
