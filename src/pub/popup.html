@@ -10,16 +10,21 @@
     <div class="container">
       <h1>Chess Move Analyzer</h1>
       <div class="color-toggle-container">
-        <span class="color-toggle-label">Playing as</span>
-        <div class="color-toggle" id="colorToggle" data-selected="white">
+        <span class="color-toggle-label">Analyzing</span>
+        <div class="color-toggle" id="colorToggle" data-selected="both">
           <div class="color-slider"></div>
-          <div class="color-option selected" data-color="white">
+          <div class="color-option" data-color="white">
             <span class="piece-icon white-king"></span>
             White
           </div>
           <div class="color-option" data-color="black">
             <span class="piece-icon black-king"></span>
             Black
+          </div>
+          <div class="color-option selected" data-color="both">
+            <span class="piece-icon white-king"></span>
+            <span class="piece-icon black-king"></span>
+            Both
           </div>
         </div>
       </div>
@@ -44,7 +49,7 @@
         <label for="multiPv">Candidate lines</label>
         <select id="multiPv">
           <option value="1">1 line</option>
-          <option value="2">2 lines</option>
+          <option value="2" selected>2 lines</option>
           <option value="3">3 lines</option>
           <option value="5">5 lines</option>
         </select>

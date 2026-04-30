@@ -85,7 +85,7 @@ h1 {
   position: absolute;
   top: 4px;
   left: 4px;
-  width: calc(50% - 4px);
+  width: calc((100% - 8px) / 3);
   height: calc(100% - 8px);
   background: #404040;
   border-radius: 6px;
@@ -94,6 +94,19 @@ h1 {
 
 .color-toggle[data-selected="black"] .color-slider {
   transform: translateX(100%);
+}
+
+.color-toggle[data-selected="both"] .color-slider {
+  transform: translateX(200%);
+}
+
+.color-option[data-color="both"] {
+  gap: 2px;
+}
+
+.color-option[data-color="both"] .piece-icon {
+  width: 17px;
+  height: 17px;
 }
 
 .piece-icon {

@@ -77,6 +77,10 @@ function buildAnalysisSettings(engineMode, strengthPreset, multiPv) {
   };
 }
 
+function normalizePredictionSide(value) {
+  return value === "white" || value === "black" ? value : "both";
+}
+
 async function getCurrentEngineSettings() {
   const result = await extensionAPI.storage.local.get([
     "engineMode",
@@ -88,7 +92,7 @@ async function getCurrentEngineSettings() {
     result.strengthPreset === "deep"
       ? "ultimate"
       : result.strengthPreset || "strong";
-  const multiPv = result.multiPv || "1";
+  const multiPv = result.multiPv || "2";
 
   return {
     engineMode,
@@ -136,15 +140,20 @@ document.addEventListener("DOMContentLoaded", async () => {
     const colorToggle = document.getElementById("colorToggle") as HTMLElement;
     const colorOptions = colorToggle.querySelectorAll(".color-option");
 
-    if (result.playerColor) {
-      colorToggle.dataset.selected = result.playerColor;
-      colorOptions.forEach((option) => {
-        const colorOption = option as HTMLElement;
-        option.classList.toggle(
-          "selected",
-          colorOption.dataset.color === result.playerColor
-        );
-      });
+    const selectedColor =
+      result.playerColor === "white" || result.playerColor === "black"
+        ? result.playerColor
+        : "both";
+    colorToggle.dataset.selected = selectedColor;
+    colorOptions.forEach((option) => {
+      const colorOption = option as HTMLElement;
+      option.classList.toggle(
+        "selected",
+        colorOption.dataset.color === selectedColor
+      );
+    });
+    if (result.playerColor !== selectedColor) {
+      await extensionAPI.storage.local.set({ playerColor: selectedColor });
     }
 
     // Set button state
@@ -170,7 +179,7 @@ document.addEventListener("DOMContentLoaded", async () => {
       result.strengthPreset === "deep"
         ? "ultimate"
         : result.strengthPreset || "strong";
-    multiPvSelect.value = result.multiPv || "1";
+    multiPvSelect.value = result.multiPv || "2";
 
     engineModeSelect.addEventListener("change", async () => {
       await extensionAPI.storage.local.set({
@@ -193,8 +202,13 @@ document.addEventListener("DOMContentLoaded", async () => {
 
     // Color toggle click handler
     colorToggle.addEventListener("click", async (event) => {
-      const newColor =
-        colorToggle.dataset.selected === "white" ? "black" : "white";
+      const target = event.target as Element;
+      const selectedOption = target.closest(".color-option") as HTMLElement;
+      if (!selectedOption) {
+        return;
+      }
+
+      const newColor = normalizePredictionSide(selectedOption?.dataset.color);
       colorToggle.dataset.selected = newColor;
 
       colorOptions.forEach((option) => {
@@ -245,11 +259,13 @@ document.getElementById("analyze").addEventListener("click", async () => {
     button.textContent = newState ? "Auto Analyze: ON" : "Auto Analyze: OFF";
 
     const settings = await getCurrentEngineSettings();
+    const displaySettings = await extensionAPI.storage.local.get("playerColor");
 
     // Notify content script
     await sendMessageToTab(activeTab, {
       action: "toggleAutoAnalyze",
       enabled: newState,
+      color: normalizePredictionSide(displaySettings.playerColor),
       engineMode: settings.engineMode,
       analysisSettings: settings.analysisSettings,
     });

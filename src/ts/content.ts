@@ -6,19 +6,27 @@ let activeAnalysisId = 0;
 let latestAnalysisFen = null;
 let pendingAnalysisTimer = null;
 let boardSettleTimer = null;
+let boardPollTimer = null;
 let lastObservedBoardState = null;
 let lastObservedBoardSignature = null;
 let lastKnownActiveColor = "w";
+let fenCastlingRights = null;
+let fenEnPassantSquare = "-";
+let fenHalfmoveClock = 0;
+let fenFullmoveNumber = 1;
 let latestCompletedAnalysis = null;
 let latestMoveReview = null;
+let latestScoreboardState = null;
+let scoreboardCollapsed = false;
 let moveQualityTotals = createEmptyQualityTotals();
 let accuracyTotals = createEmptyAccuracyTotals();
+let selectedPredictionSide = "both";
 let selectedEngineMode = "full";
 let selectedAnalysisSettings = {
   searchMode: "time",
   movetime: 3000,
   depth: 18,
-  multiPv: 1,
+  multiPv: 2,
   hashMb: 256,
   threads: 4,
 };
@@ -127,11 +135,12 @@ toastContainer.appendChild(loadingToast);
 const scoreboardPanel = document.createElement("div");
 scoreboardPanel.style.cssText = `
   position: fixed;
-  top: 20px;
-  left: 20px;
+  right: 20px;
+  bottom: 20px;
   z-index: 10000;
   width: 320px;
   max-width: calc(100vw - 40px);
+  max-height: calc(100vh - 40px);
   background: #262421;
   color: #fff;
   border: 1px solid #404040;
@@ -143,6 +152,22 @@ scoreboardPanel.style.cssText = `
   overflow: hidden;
 `;
 document.body.appendChild(scoreboardPanel);
+
+scoreboardPanel.addEventListener("click", (event) => {
+  const target = event.target as Element | null;
+  const toggle = target?.closest?.("#chess-analyzer-scoreboard-toggle");
+  if (!toggle || !latestScoreboardState) {
+    return;
+  }
+
+  scoreboardCollapsed = !scoreboardCollapsed;
+  renderScoreboard(
+    latestScoreboardState.analysis,
+    latestScoreboardState.activeColor,
+    latestScoreboardState.review,
+    latestScoreboardState.status
+  );
+});
 
 function showLoadingLegacy(activeColor) {
   if (!isAutoAnalyzeEnabled) return;
@@ -355,7 +380,39 @@ function getOpponentColor(color) {
 }
 
 function getFallbackActiveColor(playerColor) {
-  return playerColor === "black" ? "b" : "w";
+  return "w";
+}
+
+function normalizePredictionSide(value) {
+  return value === "white" || value === "black" ? value : "both";
+}
+
+function shouldShowPredictionForColor(activeColor) {
+  return (
+    selectedPredictionSide === "both" ||
+    (selectedPredictionSide === "white" && activeColor === "w") ||
+    (selectedPredictionSide === "black" && activeColor === "b")
+  );
+}
+
+function getSelectedLineLimit() {
+  const lineLimit = Number.parseInt(String(selectedAnalysisSettings.multiPv), 10);
+  if (!Number.isFinite(lineLimit)) {
+    return 1;
+  }
+
+  return Math.max(1, Math.min(5, lineLimit));
+}
+
+function limitAnalysisLines(analysis) {
+  if (!analysis || !Array.isArray(analysis.lines)) {
+    return analysis;
+  }
+
+  const lineLimit = getSelectedLineLimit();
+  analysis.lines = analysis.lines.slice(0, lineLimit);
+  analysis.multiPv = lineLimit;
+  return analysis;
 }
 
 function formatScore(line) {
@@ -466,6 +523,24 @@ function resetReviewState() {
   accuracyTotals = createEmptyAccuracyTotals();
 }
 
+function resetFenState() {
+  fenCastlingRights = null;
+  fenEnPassantSquare = "-";
+  fenHalfmoveClock = 0;
+  fenFullmoveNumber = 1;
+}
+
+function normalizeUciMove(move) {
+  if (!move) {
+    return "";
+  }
+
+  const value = String(move).trim();
+  return value.length <= 4
+    ? value.toLowerCase()
+    : `${value.slice(0, 4).toLowerCase()}${value[4].toLowerCase()}`;
+}
+
 function recordMoveQuality(color, quality) {
   if (!quality || !moveQualityTotals[color]) {
     return;
@@ -508,14 +583,22 @@ function classifyMoveQuality(playedMove, moverColor, previousAnalysis, currentAn
   const previousActiveColor = previousAnalysis.activeColor || moverColor;
   const currentActiveColor =
     currentAnalysis.activeColor || getOpponentColor(moverColor);
+  const normalizedPlayedMove = normalizeUciMove(playedMove);
+  const previousPlayedLine = previousAnalysis.lines?.find(
+    (line) => normalizeUciMove(line.move) === normalizedPlayedMove
+  );
+  const playedLine = previousPlayedLine || currentLine;
+  const playedActiveColor = previousPlayedLine
+    ? previousActiveColor
+    : currentActiveColor;
   const bestExpected = getExpectedScoreForColor(
     previousLine,
     previousActiveColor,
     moverColor
   );
   const playedExpected = getExpectedScoreForColor(
-    currentLine,
-    currentActiveColor,
+    playedLine,
+    playedActiveColor,
     moverColor
   );
   const expectedDrop = Math.max(0, bestExpected - playedExpected);
@@ -525,13 +608,14 @@ function classifyMoveQuality(playedMove, moverColor, previousAnalysis, currentAn
     moverColor
   );
   const playedCp = getLineCentipawnsForColor(
-    currentLine,
-    currentActiveColor,
+    playedLine,
+    playedActiveColor,
     moverColor
   );
   const centipawnLoss = Math.max(0, bestCp - playedCp);
   const bestMove = previousLine.move || previousAnalysis.move;
-  const isBestMove = playedMove === bestMove;
+  const normalizedBestMove = normalizeUciMove(bestMove);
+  const isBestMove = normalizedPlayedMove === normalizedBestMove;
   const previousWinChance = getExpectedScoreForColor(
     previousLine,
     previousActiveColor,
@@ -623,6 +707,8 @@ function renderScoreboard(analysis, activeColor, review, status = "") {
     return;
   }
 
+  latestScoreboardState = { analysis, activeColor, review, status };
+
   const line = analysis?.lines?.[0] || null;
   const chances = getWinningChances(line, activeColor);
   const whitePct = roundPercent(chances.white);
@@ -632,7 +718,8 @@ function renderScoreboard(analysis, activeColor, review, status = "") {
   const safeDrawWidth = Math.max(chances.draw > 0 ? 2 : 0, chances.draw);
   const safeBlackWidth = Math.max(2, chances.black);
   const evalLabel = formatWhiteScore(line, activeColor);
-  const bestMove = analysis?.move || line?.move || "-";
+  const canShowPrediction = shouldShowPredictionForColor(activeColor);
+  const bestMove = canShowPrediction ? analysis?.move || line?.move || "-" : "-";
   const quality = review?.quality || null;
   const qualityColor = getQualityColor(quality?.tone);
   const qualityRows = [
@@ -680,12 +767,20 @@ function renderScoreboard(analysis, activeColor, review, status = "") {
       `
       : "";
 
-  scoreboardPanel.innerHTML = `
-    <div style="padding:12px 14px 13px;">
-      <div style="display:flex; justify-content:space-between; align-items:center; gap:10px; margin-bottom:10px;">
-        <div style="font-weight:700; font-size:14px;">Live Scoreboard</div>
+  const headerHtml = `
+    <div style="display:flex; justify-content:space-between; align-items:center; gap:10px; padding:10px 12px; border-bottom:${scoreboardCollapsed ? "0" : "1px solid #404040"};">
+      <div style="font-weight:700; font-size:14px;">Live Scoreboard</div>
+      <div style="display:flex; align-items:center; gap:8px;">
         <div style="color:#a8a8a8; font-size:12px;">${escapeHtml(status)}</div>
+        <button id="chess-analyzer-scoreboard-toggle" type="button" aria-label="${scoreboardCollapsed ? "Expand scoreboard" : "Collapse scoreboard"}" title="${scoreboardCollapsed ? "Expand" : "Collapse"}" style="width:24px; height:24px; padding:0; border:1px solid #555; border-radius:4px; background:#1f1d1a; color:#fff; font-size:16px; line-height:20px; font-weight:700; cursor:pointer;">${scoreboardCollapsed ? "+" : "-"}</button>
       </div>
+    </div>
+  `;
+
+  const bodyHtml = scoreboardCollapsed
+    ? ""
+    : `
+    <div style="padding:12px 14px 13px; overflow:auto; max-height:calc(100vh - 92px);">
       <div style="display:flex; justify-content:space-between; gap:8px; margin-bottom:8px;">
         <span style="color:#b8b8b8;">Turn</span>
         <span style="font-weight:700;">${getColorLabel(activeColor)}</span>
@@ -711,7 +806,11 @@ function renderScoreboard(analysis, activeColor, review, status = "") {
       </div>
       <div style="border-top:1px solid #404040; padding-top:10px; margin-top:10px;">
         <div style="display:flex; justify-content:space-between; gap:8px;">
-          <span style="color:#b8b8b8;">Best for ${getColorLabel(activeColor)}</span>
+          <span style="color:#b8b8b8;">${
+            canShowPrediction
+              ? `Best for ${getColorLabel(activeColor)}`
+              : `${getColorLabel(activeColor)} prediction hidden`
+          }</span>
           <span style="font-weight:700;">${escapeHtml(bestMove)}</span>
         </div>
       </div>
@@ -727,6 +826,7 @@ function renderScoreboard(analysis, activeColor, review, status = "") {
       </div>
     </div>
   `;
+  scoreboardPanel.innerHTML = headerHtml + bodyHtml;
   scoreboardPanel.style.display = "block";
 }
 
@@ -768,11 +868,13 @@ function showBestMove(analysis, activeColor) {
   const move = typeof analysis === "string" ? analysis : analysis.move;
   const resolvedActiveColor =
     typeof analysis === "string" ? activeColor : analysis.activeColor || activeColor;
-  const lines = typeof analysis === "string" ? [] : analysis.lines || [];
+  const lineLimit = getSelectedLineLimit();
+  const lines =
+    typeof analysis === "string" ? [] : (analysis.lines || []).slice(0, lineLimit);
   const requestedLines =
     typeof analysis === "string"
-      ? selectedAnalysisSettings.multiPv
-      : analysis.multiPv || selectedAnalysisSettings.multiPv || 1;
+      ? lineLimit
+      : Math.min(analysis.multiPv || lineLimit, lineLimit);
   const engineMode =
     typeof analysis === "string"
       ? selectedEngineMode
@@ -881,10 +983,41 @@ function cancelBoardSettleCheck() {
   }
 }
 
+function startBoardPolling() {
+  stopBoardPolling();
+
+  boardPollTimer = setInterval(() => {
+    if (!isAutoAnalyzeEnabled || boardSettleTimer) {
+      return;
+    }
+
+    const currentBoard = getBoardState();
+    const currentSignature = serializeBoard(currentBoard);
+
+    if (!lastObservedBoardSignature) {
+      lastObservedBoardState = currentBoard;
+      lastObservedBoardSignature = currentSignature;
+      return;
+    }
+
+    if (currentSignature !== lastObservedBoardSignature) {
+      scheduleBoardSettleCheck();
+    }
+  }, 500);
+}
+
+function stopBoardPolling() {
+  if (boardPollTimer) {
+    clearInterval(boardPollTimer);
+    boardPollTimer = null;
+  }
+}
+
 function invalidateCurrentAnalysis() {
   activeAnalysisId++;
   latestAnalysisFen = null;
   resetReviewState();
+  resetFenState();
   cancelPendingAnalysis();
   cancelBoardSettleCheck();
   hideAnalysisUi();
@@ -966,6 +1099,115 @@ function squareFromRowCol(row, col) {
   return `${"abcdefgh"[col]}${8 - row}`;
 }
 
+function rowColFromSquare(square) {
+  if (!/^[a-h][1-8]$/.test(square || "")) {
+    return null;
+  }
+
+  return {
+    row: 8 - Number.parseInt(square[1], 10),
+    col: "abcdefgh".indexOf(square[0]),
+  };
+}
+
+function removeCastlingRight(right) {
+  if (!fenCastlingRights) {
+    return;
+  }
+
+  fenCastlingRights = fenCastlingRights.replace(right, "") || "-";
+}
+
+function inferCastlingRightsFromBoard(board) {
+  let rights = "";
+
+  if (board?.[7]?.[4] === "wk") {
+    if (board[7][7] === "wr") rights += "K";
+    if (board[7][0] === "wr") rights += "Q";
+  }
+
+  if (board?.[0]?.[4] === "bk") {
+    if (board[0][7] === "br") rights += "k";
+    if (board[0][0] === "br") rights += "q";
+  }
+
+  return rights || "-";
+}
+
+function initializeFenState(board, activeColor = lastKnownActiveColor) {
+  fenCastlingRights = inferCastlingRightsFromBoard(board);
+  fenEnPassantSquare = "-";
+  fenHalfmoveClock = 0;
+
+  const plyCount = getMoveTextPlyCount();
+  if (Number.isFinite(plyCount) && plyCount > 0) {
+    fenFullmoveNumber = Math.floor(plyCount / 2) + 1;
+    return;
+  }
+
+  fenFullmoveNumber = 1;
+}
+
+function updateFenStateAfterMove(previousBoard, currentBoard, playedMove) {
+  if (!previousBoard || !currentBoard || !playedMove?.move) {
+    fenEnPassantSquare = "-";
+    return;
+  }
+
+  if (!fenCastlingRights) {
+    fenCastlingRights = inferCastlingRightsFromBoard(previousBoard);
+  }
+
+  const normalizedMove = normalizeUciMove(playedMove.move);
+  const fromSquare = normalizedMove.slice(0, 2);
+  const toSquare = normalizedMove.slice(2, 4);
+  const from = rowColFromSquare(fromSquare);
+  const to = rowColFromSquare(toSquare);
+  const movedColor = playedMove.movedColor;
+  const movedPiece = from ? previousBoard?.[from.row]?.[from.col] : null;
+  const capturedPiece = to ? previousBoard?.[to.row]?.[to.col] : null;
+
+  fenEnPassantSquare = "-";
+
+  if (movedPiece?.[1] === "k") {
+    if (movedColor === "w") {
+      removeCastlingRight("K");
+      removeCastlingRight("Q");
+    } else {
+      removeCastlingRight("k");
+      removeCastlingRight("q");
+    }
+  }
+
+  if (movedPiece?.[1] === "r") {
+    if (fromSquare === "h1") removeCastlingRight("K");
+    if (fromSquare === "a1") removeCastlingRight("Q");
+    if (fromSquare === "h8") removeCastlingRight("k");
+    if (fromSquare === "a8") removeCastlingRight("q");
+  }
+
+  if (capturedPiece?.[1] === "r") {
+    if (toSquare === "h1") removeCastlingRight("K");
+    if (toSquare === "a1") removeCastlingRight("Q");
+    if (toSquare === "h8") removeCastlingRight("k");
+    if (toSquare === "a8") removeCastlingRight("q");
+  }
+
+  if (movedPiece?.[1] === "p" && from && to && Math.abs(from.row - to.row) === 2) {
+    fenEnPassantSquare = squareFromRowCol((from.row + to.row) / 2, from.col);
+  }
+
+  const isCapture =
+    Boolean(capturedPiece) ||
+    (movedPiece?.[1] === "p" && from && to && from.col !== to.col);
+  fenHalfmoveClock =
+    movedPiece?.[1] === "p" || isCapture ? 0 : fenHalfmoveClock + 1;
+
+  if (movedColor === "b") {
+    fenFullmoveNumber += 1;
+  }
+}
+
 function inferPlayedMove(previousBoard, currentBoard) {
   const movedColor = inferMovedColor(previousBoard, currentBoard);
   if (!movedColor) {
@@ -982,12 +1224,13 @@ function inferPlayedMove(previousBoard, currentBoard) {
   const kingRemoved = ownRemoved.find((item) => item.piece[1] === "k");
   const kingAdded = ownAdded.find((item) => item.piece[1] === "k");
   if (kingRemoved && kingAdded) {
+    const from = squareFromRowCol(kingRemoved.row, kingRemoved.col);
+    const to = squareFromRowCol(kingAdded.row, kingAdded.col);
     return {
       movedColor,
-      move: `${squareFromRowCol(kingRemoved.row, kingRemoved.col)}${squareFromRowCol(
-        kingAdded.row,
-        kingAdded.col
-      )}`,
+      from,
+      to,
+      move: `${from}${to}`,
     };
   }
 
@@ -996,20 +1239,25 @@ function inferPlayedMove(previousBoard, currentBoard) {
     (item) => item.piece[1] !== "p" && item.piece[1] !== "k"
   );
   if (pawnRemoved && promotedPiece && (promotedPiece.row === 0 || promotedPiece.row === 7)) {
+    const from = squareFromRowCol(pawnRemoved.row, pawnRemoved.col);
+    const to = squareFromRowCol(promotedPiece.row, promotedPiece.col);
     return {
       movedColor,
-      move: `${squareFromRowCol(pawnRemoved.row, pawnRemoved.col)}${squareFromRowCol(
-        promotedPiece.row,
-        promotedPiece.col
-      )}${promotedPiece.piece[1]}`,
+      from,
+      to,
+      move: `${from}${to}${promotedPiece.piece[1]}`,
     };
   }
 
   const from = ownRemoved[0];
   const to = ownAdded[0];
+  const fromSquare = squareFromRowCol(from.row, from.col);
+  const toSquare = squareFromRowCol(to.row, to.col);
   return {
     movedColor,
-    move: `${squareFromRowCol(from.row, from.col)}${squareFromRowCol(to.row, to.col)}`,
+    from: fromSquare,
+    to: toSquare,
+    move: `${fromSquare}${toSquare}`,
   };
 }
 
@@ -1085,6 +1333,7 @@ function scheduleBoardSettleCheck() {
     if (isLikelyGameReset(lastObservedBoardState, currentBoard)) {
       resetReviewState();
       lastKnownActiveColor = inferActiveColorFromPage(lastKnownActiveColor);
+      initializeFenState(currentBoard, lastKnownActiveColor);
       lastObservedBoardState = currentBoard;
       lastObservedBoardSignature = currentSignature;
       scheduleAnalysis(lastKnownActiveColor);
@@ -1107,6 +1356,7 @@ function scheduleBoardSettleCheck() {
           }
         : null;
 
+    updateFenStateAfterMove(lastObservedBoardState, currentBoard, playedMove);
     lastObservedBoardState = currentBoard;
     lastObservedBoardSignature = currentSignature;
 
@@ -1132,13 +1382,22 @@ function analyzeBoardState(activeColor = lastKnownActiveColor, reviewSeed = null
   }
 
   const activeTurn = activeColor === "b" ? "b" : "w";
+  if (!fenCastlingRights) {
+    initializeFenState(boardState, activeTurn);
+  }
   const fen = boardToFen(boardState, activeTurn);
 
   const analysisId = ++activeAnalysisId;
   latestAnalysisFen = fen;
   lastKnownActiveColor = activeTurn;
 
-  showLoading(activeTurn);
+  if (shouldShowPredictionForColor(activeTurn)) {
+    showLoading(activeTurn);
+  } else {
+    hideLoading();
+    moveDisplay.style.display = "none";
+    clearHighlights();
+  }
   renderScoreboard(null, activeTurn, latestMoveReview, "analyzing");
 
   extensionAPI.runtime
@@ -1148,7 +1407,7 @@ function analyzeBoardState(activeColor = lastKnownActiveColor, reviewSeed = null
       options: {
         engineMode: selectedEngineMode,
         ...selectedAnalysisSettings,
-        multiPv: Math.max(2, selectedAnalysisSettings.multiPv || 1),
+        multiPv: getSelectedLineLimit(),
       },
     })
     .then((analysis) => {
@@ -1175,6 +1434,7 @@ function analyzeBoardState(activeColor = lastKnownActiveColor, reviewSeed = null
       }
 
       if (analysis && analysis.move) {
+        limitAnalysisLines(analysis);
         console.log("Received analysis:", analysis.move);
         analysis.activeColor = analysis.activeColor || activeTurn;
         latestCompletedAnalysis = analysis;
@@ -1194,7 +1454,14 @@ function analyzeBoardState(activeColor = lastKnownActiveColor, reviewSeed = null
             : null;
           recordMoveQuality(reviewSeed.moverColor, quality);
         }
-        showBestMove(analysis, activeTurn);
+        if (shouldShowPredictionForColor(activeTurn)) {
+          showBestMove(analysis, activeTurn);
+        } else {
+          hideLoading();
+          moveDisplay.style.display = "none";
+          clearHighlights();
+          renderScoreboard(analysis, activeTurn, latestMoveReview, "tracking");
+        }
       } else {
         hideAnalysisUi();
       }
@@ -1213,6 +1480,7 @@ function setupMoveObserver(playerColor) {
   if (moveObserver) {
     moveObserver.disconnect();
   }
+  stopBoardPolling();
   cancelBoardSettleCheck();
 
   // Find the chess board
@@ -1224,6 +1492,7 @@ function setupMoveObserver(playerColor) {
   lastKnownActiveColor = inferActiveColorFromPage(
     getFallbackActiveColor(playerColor)
   );
+  initializeFenState(lastObservedBoardState, lastKnownActiveColor);
 
   // Wait until Chess.com finishes its move animation, then compare board snapshots.
   moveObserver = new MutationObserver((mutations) => {
@@ -1250,6 +1519,7 @@ function setupMoveObserver(playerColor) {
     attributes: true,
     attributeFilter: ["class"],
   });
+  startBoardPolling();
 }
 
 // Add moveObserver setup to the toggleAutoAnalyze handler
@@ -1267,9 +1537,13 @@ extensionAPI.runtime.onMessage.addListener((message, sender, sendResponse) => {
         ...message.analysisSettings,
       };
     }
+    if (message.color) {
+      selectedPredictionSide = normalizePredictionSide(message.color);
+    }
     if (isAutoAnalyzeEnabled) {
       extensionAPI.storage.local.get("playerColor").then((result) => {
         console.log("Starting analysis with color:", result.playerColor);
+        selectedPredictionSide = normalizePredictionSide(result.playerColor);
         invalidateCurrentAnalysis();
         setupMoveObserver(result.playerColor || "white");
         analyzeBoardState(lastKnownActiveColor);
@@ -1280,12 +1554,14 @@ extensionAPI.runtime.onMessage.addListener((message, sender, sendResponse) => {
         moveObserver.disconnect();
         moveObserver = null;
       }
+      stopBoardPolling();
     }
     sendResponse({ ok: true });
     return undefined;
   }
 
   if (message.action === "colorChanged") {
+    selectedPredictionSide = normalizePredictionSide(message.color);
     invalidateCurrentAnalysis();
     if (isAutoAnalyzeEnabled) {
       setupMoveObserver(message.color || "white");
@@ -1321,9 +1597,8 @@ extensionAPI.runtime.onMessage.addListener((message, sender, sendResponse) => {
   }
 });
 
-// Utility functions (getBoardState and boardToFen remain unchanged)
+// Utility functions
 function getBoardState() {
-  console.log("Getting board state...");
   const pieces = document.querySelectorAll(".piece");
   const board = Array(8)
     .fill(null)
@@ -1358,27 +1633,11 @@ function boardToFen(board, activeColor = "w") {
     )
     .join("/");
 
-  const castlingRights = getCastlingRights(board);
-  const enPassant = "-";
-  const halfmoveClock = "0";
-  const fullmoveNumber = "1";
+  const castlingRights = fenCastlingRights || inferCastlingRightsFromBoard(board);
+  const enPassant = fenEnPassantSquare || "-";
+  const halfmoveClock = String(Math.max(0, fenHalfmoveClock));
+  const fullmoveNumber = String(Math.max(1, fenFullmoveNumber));
 
   return `${fen} ${activeColor} ${castlingRights} ${enPassant} ${halfmoveClock} ${fullmoveNumber}`;
-}
-
-function getCastlingRights(board) {
-  let rights = "";
-
-  if (board[7][4] === "wk") {
-    if (board[7][7] === "wr") rights += "K";
-    if (board[7][0] === "wr") rights += "Q";
-  }
-
-  if (board[0][4] === "bk") {
-    if (board[0][7] === "br") rights += "k";
-    if (board[0][0] === "br") rights += "q";
-  }
-
-  return rights || "-";
 }
 })();
