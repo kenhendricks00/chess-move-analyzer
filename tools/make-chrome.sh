@@ -2,29 +2,6 @@
 
 set -euo pipefail
 
-VERSION="${1:-dev}"
-DESTINATION="dist/build/chess-move-analyzer.chrome"
-STOCKFISH_SOURCE="node_modules/stockfish/src"
+VERSION="${1:-0.0.0}"
 
-rm -rf "$DESTINATION"
-mkdir -p "$DESTINATION/js" "$DESTINATION/pub" "$DESTINATION/res" "$DESTINATION/stockfish"
-
-npm run build
-
-cp -R src/js/. "$DESTINATION/js/"
-cp -R src/pub/. "$DESTINATION/pub/"
-cp -R src/res/. "$DESTINATION/res/"
-cp "$STOCKFISH_SOURCE"/stockfish-18.js "$DESTINATION/stockfish/"
-cp "$STOCKFISH_SOURCE"/stockfish-18.wasm "$DESTINATION/stockfish/"
-cp "$STOCKFISH_SOURCE"/stockfish-18-single.js "$DESTINATION/stockfish/"
-cp "$STOCKFISH_SOURCE"/stockfish-18-single.wasm "$DESTINATION/stockfish/"
-cp "$STOCKFISH_SOURCE"/stockfish-18-lite.js "$DESTINATION/stockfish/"
-cp "$STOCKFISH_SOURCE"/stockfish-18-lite.wasm "$DESTINATION/stockfish/"
-cp "$STOCKFISH_SOURCE"/stockfish-18-lite-single.js "$DESTINATION/stockfish/"
-cp "$STOCKFISH_SOURCE"/stockfish-18-lite-single.wasm "$DESTINATION/stockfish/"
-cp platform/chrome/manifest.json "$DESTINATION/manifest.json"
-
-(
-  cd dist/build
-  zip -rq "chess-move-analyzer_${VERSION}.chrome.zip" "chess-move-analyzer.chrome"
-)
+exec node tools/package-extension.js chrome "$VERSION" --archive

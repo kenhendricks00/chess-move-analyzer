@@ -10,17 +10,6 @@ const analyzer = new StockfishAnalyzer({
   ],
 });
 
-function isBenignAnalysisError(error) {
-  const message = error?.message || String(error || "");
-  return (
-    message.includes("Analysis superseded") ||
-    message.includes("message channel closed") ||
-    message.includes("Receiving end does not exist") ||
-    message.includes("Could not establish connection") ||
-    message.includes("Extension context invalidated")
-  );
-}
-
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (message?.target !== "offscreen") {
     return undefined;
@@ -41,13 +30,13 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       sendResponse(analysis);
     })
     .catch((error) => {
-      if (isBenignAnalysisError(error)) {
+      if (SharedErrors.isBenignAnalysisError(error)) {
         sendResponse({ superseded: true });
         return;
       }
 
       console.error("Stockfish analysis error:", error);
-      sendResponse({ error: error.message });
+      sendResponse({ error: SharedErrors.getErrorMessage(error) });
     });
 
   return true;

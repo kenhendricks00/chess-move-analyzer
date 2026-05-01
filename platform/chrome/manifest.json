@@ -4,7 +4,7 @@
   "version": "1.0",
   "description": "Analyze and solve your Chess.com games with real-time suggestions.",
   "permissions": ["activeTab", "storage", "offscreen", "scripting"],
-  "host_permissions": ["*://www.chess.com/*"],
+  "host_permissions": ["*://www.chess.com/*", "https://api.github.com/*", "<all_urls>"],
   "content_security_policy": {
     "extension_pages": "script-src 'self' 'wasm-unsafe-eval'; object-src 'self';"
   },
@@ -15,7 +15,7 @@
     "value": "same-origin"
   },
   "background": {
-    "service_worker": "js/background.chrome.js"
+    "service_worker": "js/background/background.chrome.js"
   },
   "action": {
     "default_popup": "pub/popup.html",
@@ -35,7 +35,12 @@
   "content_scripts": [
     {
       "matches": ["*://www.chess.com/*"],
-      "js": ["js/extension-api.js", "js/content.js"]
+      "js": [
+        "js/core/extension-api.js",
+        "js/shared/shared-errors.js",
+        "js/shared/shared-display.js",
+        "js/content/content.js"
+      ]
     }
   ]
 }

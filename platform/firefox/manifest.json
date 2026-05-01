@@ -7,11 +7,19 @@
       "activeTab",
       "tabs",
       "storage",
-      "*://www.chess.com/*"
+      "*://www.chess.com/*",
+      "https://api.github.com/*",
+      "<all_urls>"
     ],
     "content_security_policy": "script-src 'self' 'wasm-unsafe-eval'; object-src 'self';",
     "background": {
-      "scripts": ["js/stockfish-analyzer.js", "js/background.js"],
+      "scripts": [
+        "js/shared/shared-errors.js",
+        "js/shared/shared-llm.js",
+        "js/shared/shared-background.js",
+        "js/core/stockfish-analyzer.js",
+        "js/background/background.js"
+      ],
       "persistent": true
     },
     "browser_action": {
@@ -23,7 +31,12 @@
     "content_scripts": [
       {
         "matches": ["*://www.chess.com/*"],
-        "js": ["js/extension-api.js", "js/content.js"]
+        "js": [
+          "js/core/extension-api.js",
+          "js/shared/shared-errors.js",
+          "js/shared/shared-display.js",
+          "js/content/content.js"
+        ]
       }
     ]
   }

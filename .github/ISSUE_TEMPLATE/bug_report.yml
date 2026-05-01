@@ -40,7 +40,7 @@ body:
     id: fmhy-safeguard-version
     attributes:
       label: Chess Move Analyzer Version
-      description: Please provide the version of FixEmbed you are using, if current, just leave blank.
+      description: Please provide the extension version you are using. If it is the latest release, you can leave this blank.
     validations:
       required: false
   - type: checkboxes

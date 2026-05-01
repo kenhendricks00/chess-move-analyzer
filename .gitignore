@@ -4,3 +4,5 @@ src/js/
 src/stockfish/
 *.tgz
 chess-move-analyzer/
+.kiro/
+AGENTS.md

@@ -1,5 +1,5 @@
-(function initExtensionApi(global) {
-  const globalApi = global as any;
+(function initExtensionApi(global: ExtensionHostGlobal) {
+  const globalApi = global;
   const browserApi =
     typeof globalApi.browser !== "undefined" ? globalApi.browser : globalApi.chrome;
 
@@ -9,24 +9,29 @@
 
   const isPromiseNative = typeof globalApi.browser !== "undefined";
 
-  function wrapMethod(context, methodName) {
+  // Wrap callback-style browser APIs into promises while preserving the
+  // native promise path used by Firefox.
+  function wrapMethod<
+    TContext extends object,
+    TResult = unknown
+  >(context: TContext | undefined, methodName: keyof TContext & string) {
     if (!context || typeof context[methodName] !== "function") {
-      return () =>
+      return (..._args: unknown[]) =>
         Promise.reject(
           new Error(`Extension API method unavailable: ${methodName}`)
         );
     }
 
-    const method = context[methodName];
+    const method = context[methodName] as (...args: unknown[]) => unknown;
 
     if (isPromiseNative) {
-      return method.bind(context);
+      return (...args: unknown[]) => method.call(context, ...args) as Promise<TResult>;
     }
 
-    return (...args) =>
-      new Promise((resolve, reject) => {
+    return (...args: unknown[]) =>
+      new Promise<TResult>((resolve, reject) => {
         try {
-          method.call(context, ...args, (result) => {
+          method.call(context, ...args, (result: TResult) => {
             const error = globalApi.chrome?.runtime?.lastError;
             if (error) {
               reject(new Error(error.message));
@@ -59,4 +64,4 @@
       sendMessage: wrapMethod(browserApi.tabs, "sendMessage"),
     },
   };
-})(globalThis);
+})(globalThis as ExtensionHostGlobal);

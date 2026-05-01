@@ -8,7 +8,25 @@
   </head>
   <body>
     <div class="container">
-      <h1>Chess Move Analyzer</h1>
+      <div class="title-row">
+        <h1>Chess Move Analyzer</h1>
+        <button
+          id="settingsToggle"
+          class="secondary-button settings-toggle"
+          type="button"
+        >
+          Open LLM Settings
+        </button>
+      </div>
+      <section id="updateNotice" class="update-notice hidden" aria-live="polite">
+        <div class="update-notice__body">
+          <strong id="updateNoticeTitle">Update available</strong>
+          <p id="updateNoticeMessage"></p>
+        </div>
+        <button id="updateNoticeAction" class="secondary-button" type="button">
+          Open release
+        </button>
+      </section>
       <div class="color-toggle-container">
         <span class="color-toggle-label">Analyzing</span>
         <div class="color-toggle" id="colorToggle" data-selected="both">
@@ -48,8 +66,8 @@
       <div class="settings-section">
         <label for="multiPv">Candidate lines</label>
         <select id="multiPv">
-          <option value="1">1 line</option>
-          <option value="2" selected>2 lines</option>
+          <option value="1" selected>1 line</option>
+          <option value="2">2 lines</option>
           <option value="3">3 lines</option>
           <option value="5">5 lines</option>
         </select>
@@ -63,7 +81,11 @@
       </label>
       <button id="analyze">Auto Analyze: OFF</button>
     </div>
-    <script src="../js/extension-api.js"></script>
-    <script src="../js/popup.js"></script>
+    <script src="../js/core/extension-api.js"></script>
+    <script src="../js/shared/shared-errors.js"></script>
+    <script src="../js/shared/shared-display.js"></script>
+    <script src="../js/shared/shared-llm.js"></script>
+    <script src="../js/shared/shared-tab.js"></script>
+    <script src="../js/pages/popup.js"></script>
   </body>
 </html>

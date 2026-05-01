@@ -1,4 +1,4 @@
-(function initStockfishAnalyzer(global) {
+(function initStockfishAnalyzer(global: ExtensionHostGlobal) {
   class StockfishAnalyzer {
     engineProfiles: EngineProfiles;
     workerScriptUrls: string[] = [];
@@ -51,6 +51,8 @@
 
       this.engineMode = settings.engineMode;
       this.engineConfigKey = settings.engineConfigKey;
+      // Switch worker bundles only when the engine profile or hardware-relevant
+      // configuration changed, so consecutive analyses can reuse the warm engine.
       this.workerScriptUrls = this.engineProfiles[this.engineMode] || this.engineProfiles.full;
       this.readyPromise = this.initializeWorker(0, settings);
 
@@ -373,5 +375,5 @@
     }
   }
 
-  (global as any).StockfishAnalyzer = StockfishAnalyzer;
-})(globalThis);
+  global.StockfishAnalyzer = StockfishAnalyzer;
+})(globalThis as ExtensionHostGlobal);
